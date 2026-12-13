@@ -621,13 +621,13 @@ def render_sidebar(pages: list[Page], current: Page) -> str:
             sub_toc = ""
             if is_cur and current.headings:
                 sub_items = "".join(
-                    f'<li><a class="side-sub-link" href="#{h.slug}">{html.escape(h.text)}</a></li>'
+                    f'<li><a class="side-sub-link" href="#{h.slug}" tabindex="0">{html.escape(h.text)}</a></li>'
                     for h in current.headings
                 )
                 sub_toc = f'<ul class="side-toc" id="toc-list" style="--vt:side-toc-{vt_id}">{sub_items}</ul>'
 
             items.append(
-                f'<li><a class="{cls}" style="--vt:side-p-{vt_id}" href="{p.href_from(current)}"{active}>{html.escape(p.title)}</a>{sub_toc}</li>'
+                f'<li><a class="{cls}" style="--vt:side-p-{vt_id}" href="{p.href_from(current)}"{active} tabindex="0">{html.escape(p.title)}</a>{sub_toc}</li>'
             )
 
         # Keep the first ("Start") group unlabeled for calm minimalism, just like Rex
@@ -644,7 +644,7 @@ def render_pager(pages: list[Page], idx: int, current: Page) -> str:
     if idx > 0:
         p = pages[idx - 1]
         parts.append(
-            f'<a class="pager-link pager-prev" href="{p.href_from(current)}">'
+            f'<a class="pager-link pager-prev" href="{p.href_from(current)}" tabindex="0">'
             '<span class="pager-dir">← Previous</span>'
             f'<span class="pager-title">{html.escape(p.title)}</span>'
             "</a>"
@@ -655,7 +655,7 @@ def render_pager(pages: list[Page], idx: int, current: Page) -> str:
     if idx + 1 < len(pages):
         p = pages[idx + 1]
         parts.append(
-            f'<a class="pager-link pager-next" href="{p.href_from(current)}">'
+            f'<a class="pager-link pager-next" href="{p.href_from(current)}" tabindex="0">'
             '<span class="pager-dir">Next →</span>'
             f'<span class="pager-title">{html.escape(p.title)}</span>'
             "</a>"
@@ -725,7 +725,7 @@ try {{
 </head>
 <body data-site-root="{site_root}" data-docs-root="{docs_root}">
 
-<a class="skip-link" href="#content">Skip to content</a>
+<a class="skip-link" href="#content" tabindex="0">Skip to content</a>
 
 <nav class="nav" aria-label="Primary">
   <div class="nav-left">
@@ -738,9 +738,9 @@ try {{
     </button>
   </div>
   <div class="nav-right">
-    {meta_html}<a class="nav-link" href="{site_root}">Home</a>
-    <a class="nav-link is-active" href="{docs_root or './'}" aria-current="page">Docs</a>
-    <a class="nav-link" href="https://github.com/gobijan/shoe" target="_blank" rel="noopener">GitHub</a>
+    {meta_html}<a class="nav-link" href="{site_root}" tabindex="0">Home</a>
+    <a class="nav-link is-active" href="{docs_root or './'}" aria-current="page" tabindex="0">Docs</a>
+    <a class="nav-link" href="https://github.com/gobijan/shoe" target="_blank" rel="noopener" tabindex="0">GitHub</a>
     <button class="mode-btn" type="button" id="mode-toggle" aria-label="Theme: System (auto)" title="Theme: System (auto)">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg>
     </button>
