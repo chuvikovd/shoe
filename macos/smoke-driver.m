@@ -285,6 +285,118 @@ switcher(NSString *text)
     fprintf(stderr, "smoke-driver: no terminal switcher\n");
 }
 
+static NSView *
+find_class_view(NSView *view, NSString *name)
+{
+    if ([NSStringFromClass([view class]) isEqualToString:name])
+        return view;
+    for (NSView *sub in view.subviews) {
+        NSView *found = find_class_view(sub, name);
+        if (found != nil)
+            return found;
+    }
+    return nil;
+}
+
+static NSWindow *
+visible_switcher_panel(void)
+{
+    for (NSWindow *window in NSApp.windows) {
+        if (window.isVisible &&
+            [NSStringFromClass([window class]) isEqualToString:@"FootSwitcherPanel"])
+        {
+            return window;
+        }
+    }
+    return nil;
+}
+
+/*
+ * Clicks the titlebar Switch Terminal button 4 times (open, close, open, close).
+ * On click 2 (i == 1), simulates macOS resigning key on the panel during the
+ * same mouse-down event (before the button handles mouseDown:); on click 4
+ * (i == 3), tests clicking while the panel is still open on mouseDown:.
+ */
+static void
+switcher_button(NSWindow *window)
+{
+    NSView *frame = window.contentView;
+    while (frame.superview != nil)
+        frame = frame.superview;
+    NSView *btn = frame != nil ? find_class_view(frame, @"FootSwitcherButton") : nil;
+    if (btn == nil) {
+        write_json(@"switcher_button", @{@"error": @"no FootSwitcherButton"});
+        return;
+    }
+
+    const NSPoint center = [btn convertPoint:NSMakePoint(NSMidX(btn.bounds), NSMidY(btn.bounds))
+                                      toView:nil];
+    NSMutableArray<NSNumber *> *states = [NSMutableArray array];
+    const NSTimeInterval base = NSProcessInfo.processInfo.systemUptime;
+
+    for (NSInteger i = 0; i < 4; i++) {
+        const NSTimeInterval ts = base + i;
+        NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                           location:center
+                                      modifierFlags:0
+                                          timestamp:ts
+                                       windowNumber:window.windowNumber
+                                            context:nil
+                                        eventNumber:100 + i
+                                         clickCount:1
+                                           pressure:1.0];
+        NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                         location:center
+                                    modifierFlags:0
+                                        timestamp:ts + 0.02
+                                     windowNumber:window.windowNumber
+                                          context:nil
+                                      eventNumber:100 + i
+                                       clickCount:1
+                                         pressure:0.0];
+
+        /*
+         * Simulate the real active-app event sequence on click 2: the panel
+         * resigns key inside NSLeftMouseDown (while NSApp.currentEvent == down)
+         * right before FootSwitcherButton receives mouseDown:.
+         */
+        id monitor = nil;
+        if (i == 1) {
+            monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
+                                                            handler:^NSEvent *(NSEvent *ev) {
+                NSWindow *panel = visible_switcher_panel();
+                if (panel != nil && [panel.delegate respondsToSelector:@selector(windowDidResignKey:)]) {
+                    [panel.delegate windowDidResignKey:
+                        [NSNotification notificationWithName:NSWindowDidResignKeyNotification
+                                                      object:panel]];
+                }
+                return ev;
+            }];
+        }
+
+        [NSApp postEvent:down atStart:NO];
+        [NSApp postEvent:up atStart:NO];
+        NSEvent *ev = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseDown
+                                         untilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]
+                                            inMode:NSDefaultRunLoopMode
+                                           dequeue:YES];
+        if (ev != nil)
+            [NSApp sendEvent:ev];
+        if (monitor != nil)
+            [NSEvent removeMonitor:monitor];
+
+        /* Drain any unmatched mouse-up left in the queue */
+        [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp
+                           untilDate:nil
+                              inMode:NSEventTrackingRunLoopMode
+                             dequeue:YES];
+
+        [states addObject:@(visible_switcher_panel() != nil)];
+    }
+
+    write_json(@"switcher_button", states);
+}
+
 /*
  * A key is pressed, e.g. "cmd+shift+y", "delete", "escape": an event of
  * this application's only (nothing is posted to the system). The key is
@@ -597,6 +709,11 @@ poll_action(void)
 
     if ([action hasPrefix:@"paletteType "]) {
         palette([action substringFromIndex:12], NO);
+        return;
+    }
+
+    if ([action isEqualToString:@"switcherButton"]) {
+        switcher_button(splits.window);
         return;
     }
 

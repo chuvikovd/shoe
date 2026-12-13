@@ -141,6 +141,7 @@ bool palette_is_open(void);
 void switcher_toggle(void);
 void switcher_close(void);
 bool switcher_is_open(void);
+bool switcher_dismissed_by_event(NSEvent *event);
 void switcher_note_focus(struct wl_window *win);
 void switcher_refresh(void);
 

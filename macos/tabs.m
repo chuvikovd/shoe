@@ -213,6 +213,28 @@ find_superview(NSView *view, NSString *name)
     }];
 }
 
+- (BOOL)acceptsFirstMouse:(NSEvent *)event
+{
+    return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow
+{
+    return NO;
+}
+
+- (void)mouseDown:(NSEvent *)event
+{
+    if (switcher_is_open()) {
+        [self.window makeKeyAndOrderFront:nil];
+        switcher_close();
+        return;
+    }
+    if (switcher_dismissed_by_event(event))
+        return;
+    [super mouseDown:event];
+}
+
 - (void)mouseEntered:(NSEvent *)event
 {
     self.hovered = YES;

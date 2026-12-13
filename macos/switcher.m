@@ -631,6 +631,10 @@ glyph_cell(NSTableView *table)
 @property (nonatomic) uint64_t sourceId;
 @property (nonatomic) NSArray<FootTerminalEntry *> *entries;
 @property (nonatomic) NSArray<FootTerminalEntry *> *shown;
+@property (nonatomic) BOOL hasDismissEvent;
+@property (nonatomic) NSInteger dismissEventNumber;
+@property (nonatomic) NSTimeInterval dismissEventTimestamp;
+@property (nonatomic) NSTimeInterval dismissTime;
 @end
 
 @implementation FootSwitcher
@@ -934,6 +938,8 @@ glyph_cell(NSTableView *table)
     self.panel.level = level;
 
     self.open = YES;
+    self.hasDismissEvent = NO;
+    self.dismissTime = 0;
     self.field.stringValue = @"";
     [self filter];
     [self.panel makeKeyAndOrderFront:nil];
@@ -1194,6 +1200,18 @@ row_digit_for_keycode(unsigned short code)
 
 - (void)windowDidResignKey:(NSNotification *)notification
 {
+    if (!self.open)
+        return;
+
+    NSEvent *event = NSApp.currentEvent;
+    if (event != nil && event.type == NSEventTypeLeftMouseDown) {
+        self.dismissEventNumber = event.eventNumber;
+        self.dismissEventTimestamp = event.timestamp;
+        self.hasDismissEvent = YES;
+    } else {
+        self.hasDismissEvent = NO;
+    }
+    self.dismissTime = NSProcessInfo.processInfo.systemUptime;
     [self close];
 }
 
@@ -1288,6 +1306,27 @@ bool
 switcher_is_open(void)
 {
     return switcher != nil && switcher.open;
+}
+
+bool
+switcher_dismissed_by_event(NSEvent *event)
+{
+    if (switcher == nil || event == nil)
+        return false;
+
+    bool matched = false;
+    if (switcher.hasDismissEvent) {
+        matched = event.eventNumber == switcher.dismissEventNumber &&
+                  event.timestamp == switcher.dismissEventTimestamp;
+    } else if (switcher.dismissTime > 0) {
+        matched = NSProcessInfo.processInfo.systemUptime - switcher.dismissTime < 0.08;
+    }
+
+    if (matched) {
+        switcher.hasDismissEvent = NO;
+        switcher.dismissTime = 0;
+    }
+    return matched;
 }
 
 void

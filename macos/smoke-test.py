@@ -1627,6 +1627,15 @@ class Tests:
                     if line}
             if cmds.get('Switch Terminal') != '⌘P':
                 raise Failure(f'switcher: unexpected command entry: {cmds.get("Switch Terminal")!r}')
+
+            # Titlebar button must toggle cleanly on every single click (open, close, open, close)
+            t.perform('switcherButton')
+            btn_path = os.path.join(t.tmp, 'switcher_button')
+            wait_for(btn_path)
+            with open(btn_path) as f:
+                btn_states = json.load(f)
+            if btn_states != [True, False, True, False]:
+                raise Failure(f'switcherButton: expected [True, False, True, False], got {btn_states!r}')
             _ = second_id
         finally:
             out = t.quit()
