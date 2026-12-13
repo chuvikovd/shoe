@@ -725,6 +725,8 @@ try {{
 </head>
 <body data-site-root="{site_root}" data-docs-root="{docs_root}">
 
+<a class="skip-link" href="#content">Skip to content</a>
+
 <nav class="nav" aria-label="Primary">
   <div class="nav-left">
     <button class="mode-btn docs-menu-btn" type="button" id="menu-open" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">
@@ -762,12 +764,12 @@ try {{
       <kbd>⌘K</kbd>
     </button>
 
-    <nav class="side-nav">
+    <nav class="side-nav" aria-label="Documentation sections">
       {sidebar_html}
     </nav>
   </aside>
 
-  <main class="content" id="content">
+  <main class="content" id="content" tabindex="-1">
     <article class="article">
       <h1>{html.escape(page.title)}</h1>
       <p class="lead">{html.escape(page.description)}</p>
@@ -796,12 +798,14 @@ try {{
   <div class="search-box">
     <div class="search-input-row">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-      <input id="search-input" type="search" placeholder="Search documentation…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Search documentation">
+      <input id="search-input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="search-results" placeholder="Search documentation…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Search documentation">
       <kbd class="search-esc">Esc</kbd>
     </div>
+    <p class="sr-only" id="search-status" aria-live="polite"></p>
     <ul class="search-results" id="search-results" role="listbox" aria-label="Search results"></ul>
   </div>
 </dialog>
+<span class="sr-only" id="docs-live" aria-live="polite"></span>
 
 <script src="{theme_js_src}"></script>
 <script src="{quake_js_src}"></script>
@@ -883,11 +887,12 @@ body { font-size: 15px; line-height: 1.68; }
 /* ---------- LEFT SIDEBAR ---------- */
 .sidebar {
   position: sticky;
-  top: 32px;
-  max-height: calc(100vh - 64px);
+  top: 26px;
+  max-height: calc(100vh - 52px);
   overflow-y: auto;
   scrollbar-width: none;
-  padding-right: 8px;
+  padding: 6px 10px 16px 6px;
+  margin: -6px 0 0 -6px;
 }
 .sidebar::-webkit-scrollbar { display: none; }
 .sidebar-mobile-head { display: none; }
@@ -906,11 +911,13 @@ body { font-size: 15px; line-height: 1.68; }
   color: var(--ink-3);
   font-size: 13px;
   cursor: pointer;
+  scroll-margin-block: 16px;
   transition: border-color 0.15s ease, color 0.15s ease;
 }
-.search-pill:hover {
+.search-pill:hover,
+.search-pill:focus-visible {
   border-color: var(--line-strong);
-  color: var(--ink-2);
+  color: var(--ink);
 }
 .search-pill-label { flex: 1; text-align: left; }
 .search-pill kbd {
@@ -937,13 +944,17 @@ body { font-size: 15px; line-height: 1.68; }
 }
 .side-link {
   display: block;
-  padding: 3.5px 0;
+  padding: 3.5px 6px;
+  margin-inline: -6px;
+  border-radius: 6px;
   font-size: 14px;
   line-height: 1.45;
   color: var(--ink-2);
+  scroll-margin-block: 20px;
   transition: color 0.12s ease;
 }
-.side-link:hover { color: var(--ink); }
+.side-link:hover,
+.side-link:focus-visible { color: var(--ink); }
 .side-link.is-active {
   color: var(--ink);
   font-weight: 500;
@@ -984,13 +995,17 @@ body { font-size: 15px; line-height: 1.68; }
 }
 .side-sub-link {
   display: block;
-  padding: 3px 0;
+  padding: 3px 6px;
+  margin-inline: -6px;
+  border-radius: 6px;
   font-size: 12.5px;
   line-height: 1.4;
   color: var(--ink-3);
+  scroll-margin-block: 20px;
   transition: color 0.12s ease;
 }
 .side-sub-link:hover,
+.side-sub-link:focus-visible,
 .side-sub-link.is-active {
   color: var(--ink);
 }
@@ -1294,6 +1309,7 @@ body { font-size: 15px; line-height: 1.68; }
   font-size: 15px;
   color: var(--ink);
 }
+.search-input-row input:focus-visible { outline: none; }
 .search-esc {
   font-size: 11px;
   padding: 1.5px 6px;
@@ -1360,6 +1376,7 @@ body { font-size: 15px; line-height: 1.68; }
     width: min(296px, 84vw);
     height: 100vh;
     max-height: none;
+    margin: 0;
     padding: 20px 18px 28px;
     background: var(--page-bg);
     border-right: 1px solid var(--line);
@@ -1396,17 +1413,41 @@ DOCS_JS = r"""(function () {
   var backdrop = document.getElementById('drawer-backdrop');
   var openBtn = document.getElementById('menu-open');
   var closeBtn = document.getElementById('menu-close');
+  var liveEl = document.getElementById('docs-live');
 
-  function setDrawer(open) {
+  function setDrawer(open, restoreFocus) {
     if (!sidebar) return;
+    var wasOpen = sidebar.classList.contains('is-open');
     sidebar.classList.toggle('is-open', open);
     if (backdrop) backdrop.hidden = !open;
     if (openBtn) openBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
     document.body.style.overflow = open ? 'hidden' : '';
+    if (open && closeBtn) closeBtn.focus();
+    else if (!open && wasOpen && restoreFocus && openBtn) openBtn.focus();
   }
-  if (openBtn) openBtn.addEventListener('click', function () { setDrawer(true); });
-  if (closeBtn) closeBtn.addEventListener('click', function () { setDrawer(false); });
-  if (backdrop) backdrop.addEventListener('click', function () { setDrawer(false); });
+  if (openBtn) openBtn.addEventListener('click', function () { setDrawer(true, false); });
+  if (closeBtn) closeBtn.addEventListener('click', function () { setDrawer(false, true); });
+  if (backdrop) backdrop.addEventListener('click', function () { setDrawer(false, true); });
+
+  /* ---------- SIDEBAR KEYBOARD NAVIGATION (ArrowUp / ArrowDown / Home / End) ---------- */
+  if (sidebar) {
+    sidebar.addEventListener('keydown', function (e) {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+      var items = Array.prototype.slice.call(
+        sidebar.querySelectorAll('#search-open, .side-link, .side-sub-link')
+      ).filter(function (el) { return el.offsetParent !== null; });
+      var idx = items.indexOf(document.activeElement);
+      if (idx === -1 || !items.length) return;
+      e.preventDefault();
+      var next = idx;
+      if (e.key === 'ArrowDown') next = (idx + 1) % items.length;
+      else if (e.key === 'ArrowUp') next = (idx - 1 + items.length) % items.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = items.length - 1;
+      items[next].focus();
+      items[next].scrollIntoView({ block: 'nearest' });
+    });
+  }
 
   /* ---------- COPY CODE BUTTONS ---------- */
   document.querySelectorAll('.code-copy').forEach(function (btn) {
@@ -1418,6 +1459,7 @@ DOCS_JS = r"""(function () {
         var orig = btn.textContent;
         btn.textContent = 'Copied';
         btn.classList.add('is-copied');
+        if (liveEl) liveEl.textContent = 'Code copied to clipboard';
         setTimeout(function () {
           btn.textContent = orig;
           btn.classList.remove('is-copied');
@@ -1452,6 +1494,8 @@ DOCS_JS = r"""(function () {
   var searchBtn = document.getElementById('search-open');
   var searchInput = document.getElementById('search-input');
   var resultsEl = document.getElementById('search-results');
+  var searchStatus = document.getElementById('search-status');
+  var lastFocused = null;
   var indexData = null;
   var selectedIdx = 0;
   var currentMatches = [];
@@ -1513,16 +1557,22 @@ DOCS_JS = r"""(function () {
     selectedIdx = 0;
 
     if (!currentMatches.length) {
-      resultsEl.innerHTML = '<li class="search-empty">No matching documentation pages.</li>';
+      resultsEl.innerHTML = '<li class="search-empty" role="presentation">No matching documentation pages.</li>';
+      if (searchInput) searchInput.removeAttribute('aria-activedescendant');
+      if (searchStatus) searchStatus.textContent = 'No matching documentation pages.';
       return;
+    }
+
+    if (searchStatus) {
+      searchStatus.textContent = currentMatches.length + (currentMatches.length === 1 ? ' result' : ' results');
     }
 
     resultsEl.innerHTML = currentMatches.map(function (m, idx) {
       var href = root + (m.doc.slug ? m.doc.slug + '/' : '');
       var cls = idx === 0 ? 'search-item is-selected' : 'search-item';
       return (
-        '<li class="' + cls + '" role="option">' +
-        '<a href="' + href + '">' +
+        '<li id="search-opt-' + idx + '" class="' + cls + '" role="option" aria-selected="' + (idx === 0 ? 'true' : 'false') + '">' +
+        '<a href="' + href + '" tabindex="-1">' +
         '<div class="search-item-title">' +
         '<span>' + escapeHtml(m.doc.title) + '</span>' +
         '<span class="search-item-sec">' + escapeHtml(m.doc.section) + '</span>' +
@@ -1531,20 +1581,27 @@ DOCS_JS = r"""(function () {
         '</a></li>'
       );
     }).join('');
+    if (searchInput) searchInput.setAttribute('aria-activedescendant', 'search-opt-0');
   }
 
   function updateSelection() {
     if (!resultsEl) return;
     var items = resultsEl.querySelectorAll('.search-item');
     items.forEach(function (li, idx) {
-      li.classList.toggle('is-selected', idx === selectedIdx);
-      if (idx === selectedIdx) li.scrollIntoView({ block: 'nearest' });
+      var sel = idx === selectedIdx;
+      li.classList.toggle('is-selected', sel);
+      li.setAttribute('aria-selected', sel ? 'true' : 'false');
+      if (sel) {
+        li.scrollIntoView({ block: 'nearest' });
+        if (searchInput) searchInput.setAttribute('aria-activedescendant', li.id);
+      }
     });
   }
 
   function openSearch(initialQuery) {
     if (!dialog) return;
-    setDrawer(false);
+    lastFocused = document.activeElement;
+    setDrawer(false, false);
     if (!dialog.open) dialog.showModal();
     if (searchInput) {
       searchInput.value = initialQuery || '';
@@ -1557,6 +1614,9 @@ DOCS_JS = r"""(function () {
   if (dialog) {
     dialog.addEventListener('click', function (e) {
       if (e.target === dialog) dialog.close();
+    });
+    dialog.addEventListener('close', function () {
+      if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus();
     });
   }
   if (searchInput) {
@@ -1598,7 +1658,7 @@ DOCS_JS = r"""(function () {
         openSearch('');
       }
     } else if (e.key === 'Escape') {
-      setDrawer(false);
+      setDrawer(false, true);
     }
   });
 

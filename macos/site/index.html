@@ -1172,6 +1172,8 @@ try {
 </head>
 <body id="top" data-site-root="">
 
+<a class="skip-link" href="#main-content">Skip to content</a>
+
 <nav class="nav" aria-label="Primary">
   <div class="nav-left">
     <button class="nav-brand" type="button" id="nav-quake" title="Open Quake terminal (`)" aria-label="Shoe: open Quake terminal">
@@ -1190,6 +1192,7 @@ try {
   </div>
 </nav>
 
+<main id="main-content" tabindex="-1">
 <header class="hero">
   <h1>The persistent terminal for Mac.</h1>
   <p class="hero-sub">Fast, native, and open source. Quit the app, close your laptop, or switch networks, and your local and SSH sessions keep running.</p>
@@ -1224,13 +1227,13 @@ try {
   <div class="stage">
     <div class="stage-inner">
       <div class="stage-tabs" role="tablist" aria-label="Interactive demos">
-        <button class="stage-tab" type="button" role="tab" aria-selected="true" data-tab="local">Local Sessions</button>
-        <button class="stage-tab" type="button" role="tab" aria-selected="false" data-tab="remote">SSH Remotes</button>
-        <button class="stage-tab" type="button" role="tab" aria-selected="false" data-tab="ports">Port Forwarding</button>
+        <button class="stage-tab" type="button" role="tab" id="tab-local" aria-selected="true" aria-controls="pane-local" tabindex="0" data-tab="local">Local Sessions</button>
+        <button class="stage-tab" type="button" role="tab" id="tab-remote" aria-selected="false" aria-controls="pane-remote" tabindex="-1" data-tab="remote">SSH Remotes</button>
+        <button class="stage-tab" type="button" role="tab" id="tab-ports" aria-selected="false" aria-controls="pane-ports" tabindex="-1" data-tab="ports">Port Forwarding</button>
       </div>
 
       <!-- TAB 1: LOCAL SESSIONS -->
-      <div class="stage-pane" id="pane-local">
+      <div class="stage-pane" id="pane-local" role="tabpanel" aria-labelledby="tab-local">
         <div class="desk" id="demo-desk">
           <div class="win">
             <div class="win-bar" aria-hidden="true"><i></i><i></i><i></i><span>ping 1.1.1.1</span></div>
@@ -1251,7 +1254,7 @@ try {
       </div>
 
       <!-- TAB 2: SSH REMOTES -->
-      <div class="stage-pane" id="pane-remote" hidden>
+      <div class="stage-pane" id="pane-remote" role="tabpanel" aria-labelledby="tab-remote" hidden>
         <div class="machine" id="remote-mac">
           <p class="machine-name" id="remote-mac-name">This Mac</p>
           <div class="win">
@@ -1275,7 +1278,7 @@ try {
       </div>
 
       <!-- TAB 3: PORT FORWARDING -->
-      <div class="stage-pane" id="pane-ports" hidden>
+      <div class="stage-pane" id="pane-ports" role="tabpanel" aria-labelledby="tab-ports" hidden>
         <div class="machine">
           <p class="machine-name">This Mac</p>
           <div class="win">
@@ -1474,8 +1477,9 @@ try {
   </div>
 </section>
 
-<section class="section" id="specs">
+<section class="section" id="specs" aria-labelledby="specs-heading">
   <div class="wrap">
+    <h2 class="sr-only" id="specs-heading">Architecture and keyboard shortcuts</h2>
     <div class="specs-grid">
       <div class="spec-col">
         <p class="label">Architecture</p>
@@ -1514,6 +1518,7 @@ try {
     </div>
   </div>
 </section>
+</main>
 
 <footer class="footer">
   <div class="footer-brand">
@@ -1616,15 +1621,32 @@ try {
     syncVideoUI();
   }
 
-  // -- Stage tabs (Local / SSH / Ports) ------------------------------------
+  // -- Stage tabs (Local / SSH / Ports) with WAI-ARIA keyboard navigation --
   const stageTabs = [...document.querySelectorAll('.stage-tab')];
-  stageTabs.forEach((tab) => {
-    tab.addEventListener('click', () => {
-      const target = tab.dataset.tab;
-      stageTabs.forEach((t) => t.setAttribute('aria-selected', t === tab ? 'true' : 'false'));
-      document.querySelectorAll('.stage-pane').forEach((p) => {
-        p.hidden = p.id !== 'pane-' + target;
-      });
+  function activateStageTab(tab, moveFocus) {
+    const target = tab.dataset.tab;
+    stageTabs.forEach((t) => {
+      const sel = t === tab;
+      t.setAttribute('aria-selected', sel ? 'true' : 'false');
+      t.tabIndex = sel ? 0 : -1;
+    });
+    document.querySelectorAll('.stage-pane').forEach((p) => {
+      p.hidden = p.id !== 'pane-' + target;
+    });
+    if (moveFocus) tab.focus();
+  }
+  stageTabs.forEach((tab, idx) => {
+    tab.addEventListener('click', () => activateStageTab(tab, false));
+    tab.addEventListener('keydown', (e) => {
+      let next = null;
+      if (e.key === 'ArrowRight') next = stageTabs[(idx + 1) % stageTabs.length];
+      else if (e.key === 'ArrowLeft') next = stageTabs[(idx - 1 + stageTabs.length) % stageTabs.length];
+      else if (e.key === 'Home') next = stageTabs[0];
+      else if (e.key === 'End') next = stageTabs[stageTabs.length - 1];
+      if (next) {
+        e.preventDefault();
+        activateStageTab(next, true);
+      }
     });
   });
 
