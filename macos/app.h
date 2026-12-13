@@ -409,3 +409,6 @@ void window_colors_changed(struct wl_window *win);
 
 /* The current mouse cursor (app.m) */
 NSCursor *window_cursor(void);
+
+/* accessibility.m: spoken announcement for VoiceOver (no-op when VoiceOver is off) */
+void accessibility_announce(NSString *message, NSAccessibilityPriorityLevel priority);

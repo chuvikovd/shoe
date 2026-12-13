@@ -493,7 +493,7 @@ try {
 }
 .daemon-box b { color: #ffffff; }
 .daemon-box span { color: #a1a1aa; }
-.daemon-box output { margin-left: auto; color: #9ece6a; }
+.daemon-box .daemon-out { margin-left: auto; color: #9ece6a; }
 
 .machine {
   padding: 12px;
@@ -929,20 +929,40 @@ try {
 }
 .spec-row {
   display: grid;
-  grid-template-columns: 140px minmax(0, 1fr);
+  grid-template-columns: minmax(146px, max-content) minmax(0, 1fr);
   gap: 16px;
-  align-items: baseline;
-  padding: 11px 0;
+  align-items: center;
+  padding: 12px 0;
   border-bottom: 1px solid var(--line);
   font-size: 14px;
 }
 .spec-row dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   font-weight: 500;
   color: var(--ink);
+  white-space: nowrap;
+}
+.spec-row dt svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--ink-2);
 }
 .spec-row dd {
   margin: 0;
   color: var(--ink-2);
+}
+.spec-row dd a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-strong);
+  transition: text-decoration-color 0.15s ease;
+}
+.spec-row dd a:hover {
+  text-decoration-color: var(--ink);
 }
 .spec-row kbd {
   display: inline-flex;
@@ -964,6 +984,7 @@ try {
   white-space: nowrap;
 }
 .kbd-list .spec-row {
+  grid-template-columns: minmax(120px, max-content) minmax(0, 1fr);
   align-items: center;
 }
 .kbd-list .spec-row dt {
@@ -1129,7 +1150,8 @@ try {
     background-position: calc(100% - 7px) 18px, calc(100% - 2px) 18px;
   }
   .cli-block { padding: 14px 16px; font-size: 12px; }
-  .spec-row { grid-template-columns: 110px minmax(0, 1fr); gap: 12px; }
+  .spec-row { grid-template-columns: minmax(124px, max-content) minmax(0, 1fr); gap: 10px; align-items: baseline; }
+  .spec-row dt { white-space: normal; }
   .kbd-list .spec-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
   .kbd-list .spec-row dd { order: -1; flex: 1; min-width: 0; }
   .kbd-list .spec-row dt { flex-shrink: 0; }
@@ -1202,12 +1224,13 @@ try {
       <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.67-.82 1.13-1.96 1-3.1-.97.04-2.15.65-2.85 1.46-.62.71-1.16 1.87-1.01 2.99 1.08.08 2.19-.54 2.86-1.35Z"/></svg>
       Download for Mac
     </a>
-    <button class="btn btn-secondary btn-brew" type="button" data-copy="brew install --cask gobijan/tap/shoe">
-      <span class="brew-prompt">$</span>
+    <button class="btn btn-secondary btn-brew" type="button" data-copy="brew install --cask gobijan/tap/shoe" aria-label="Copy Homebrew install command: brew install --cask gobijan/tap/shoe">
+      <span class="brew-prompt" aria-hidden="true">$</span>
       <span class="brew-cmd">brew install --cask gobijan/tap/shoe</span>
       <span class="brew-tag" data-copy-label>Copy</span>
     </button>
   </div>
+  <span class="sr-only" id="copy-status" aria-live="polite"></span>
   <p class="hero-meta"><a href="https://github.com/gobijan/shoe/releases/latest" id="hero-version" target="_blank" rel="noopener">v1.0.4</a> · Apple silicon &amp; Intel · Signed &amp; notarized · MIT license · <a href="https://github.com/gobijan/shoe" target="_blank" rel="noopener">View on GitHub</a></p>
 
   <figure class="hero-shot" id="demo">
@@ -1245,7 +1268,7 @@ try {
         <div class="daemon-box">
           <b>shoed</b>
           <span id="demo-state">1 active session · attached</span>
-          <output id="demo-last">icmp_seq=1</output>
+          <span class="daemon-out" id="demo-last">icmp_seq=1</span>
         </div>
         <div class="demo-bar">
           <button class="stage-btn" type="button" id="demo-toggle">Quit Shoe <kbd>⌘Q</kbd></button>
@@ -1268,7 +1291,7 @@ try {
           <div class="daemon-box">
             <b>shoed</b>
             <span>1 session: migrate.sh</span>
-            <output id="remote-last">batch 2</output>
+            <span class="daemon-out" id="remote-last">batch 2</span>
           </div>
         </div>
         <div class="demo-bar">
@@ -1289,7 +1312,7 @@ try {
           <div class="daemon-box">
             <b>shoed</b>
             <span id="ports-here">attached to window</span>
-            <output id="ports-used"></output>
+            <span class="daemon-out" id="ports-used"></span>
           </div>
         </div>
         <div class="ssh-pipe" id="ports-link"><code>ssh build-1 shoed --bridge</code><span id="ports-carried"></span></div>
@@ -1358,6 +1381,11 @@ try {
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="10" rx="2"/><path d="M8 18h8"/></svg>
           <span>System-wide drop-down Quake terminal</span>
           <span class="muted keys">⌥`</span>
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="7.5" r="1" fill="currentColor" stroke="none"/><path d="M8.5 11.2h7M12 11.2V14l-2 3.2M12 14l2 3.2"/></svg>
+          <span>VoiceOver, Reduce Motion &amp; keyboard-first control</span>
+          <span class="muted">VoiceOver</span>
         </li>
       </ul>
     </div>
@@ -1446,7 +1474,7 @@ try {
           </div>
         </div>
         <div class="play-toolbar">
-          <button class="tool-btn" type="button" id="pal-show">Command Palette <kbd>⇧⌘P</kbd></button>
+          <button class="tool-btn" type="button" id="pal-show" aria-expanded="true" aria-controls="palette">Command Palette <kbd>⇧⌘P</kbd></button>
           <button class="tool-btn" type="button" id="quake-show">Quake Terminal <kbd>⌥`</kbd></button>
           <label class="theme-picker" id="theme-wrap" hidden>
             <span>Theme</span>
@@ -1486,14 +1514,15 @@ try {
         <h3>Native macOS stack, zero bloat.</h3>
         <p>Written in C and Objective-C with no Electron, no X11/Wayland shim, and no external runtime.</p>
         <dl class="spec-list">
-          <div class="spec-row"><dt>Windows &amp; UI</dt><dd>AppKit, native tabs, VoiceOver, Secure Keyboard Entry</dd></div>
-          <div class="spec-row"><dt>Rendering</dt><dd>CPU pixman + zero-copy IOSurface / CALayer</dd></div>
-          <div class="spec-row"><dt>Frame pacing</dt><dd>CADisplayLink (paused when idle or hidden)</dd></div>
-          <div class="spec-row"><dt>Event loop</dt><dd>kqueue integrated directly with NSRunLoop</dd></div>
-          <div class="spec-row"><dt>Text &amp; fonts</dt><dd>CoreText + automatic Nerd Font fallback</dd></div>
-          <div class="spec-row"><dt>Sessions</dt><dd><code>shoed</code> in plain C (macOS + static Linux x86_64/arm64)</dd></div>
-          <div class="spec-row"><dt>Terminal engine</dt><dd>Built on <a href="https://codeberg.org/dnkl/foot" target="_blank" rel="noopener">foot</a>'s C VT parser, grid, sixel &amp; search core</dd></div>
-          <div class="spec-row"><dt>Updates</dt><dd>Built-in Sparkle auto-updates &amp; Homebrew cask</dd></div>
+          <div class="spec-row"><dt><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/></svg>Windows &amp; UI</dt><dd>AppKit, native tabs, splits &amp; Secure Keyboard Entry</dd></div>
+          <div class="spec-row"><dt><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="7.5" r="1" fill="currentColor" stroke="none"/><path d="M8.5 11.2h7M12 11.2V14l-2 3.2M12 14l2 3.2"/></svg>Accessibility</dt><dd><a href="docs/accessibility/">VoiceOver</a>, Reduce Motion &amp; keyboard-first</dd></div>
+          <div class="spec-row"><dt><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"/></svg>Rendering</dt><dd>CPU pixman + zero-copy IOSurface / CALayer</dd></div>
+          <div class="spec-row"><dt><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 20 9 4 6 12 2 12"/></svg>Frame pacing</dt><dd>CADisplayLink (paused when idle or hidden)</dd></div>
+          <div class="spec-row"><dt><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Event loop</dt><dd>kqueue integrated directly with NSRunLoop</dd></div>
+          <div class="spec-row"><dt><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>Text &amp; fonts</dt><dd>CoreText + automatic Nerd Font fallback</dd></div>
+          <div class="spec-row"><dt><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>Sessions</dt><dd><code>shoed</code> in plain C (macOS &amp; static Linux)</dd></div>
+          <div class="spec-row"><dt><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>Terminal core</dt><dd>Built on <a href="https://codeberg.org/dnkl/foot" target="_blank" rel="noopener">foot</a>'s C VT parser, grid, sixel &amp; search</dd></div>
+          <div class="spec-row"><dt><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>Updates</dt><dd>Signed &amp; notarized, Sparkle &amp; Homebrew cask</dd></div>
         </dl>
       </div>
 
@@ -1563,17 +1592,28 @@ try {
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   // -- Copy brew command pill ----------------------------------------------
+  const copyStatus = $('#copy-status');
   for (const btn of document.querySelectorAll('[data-copy]')) {
     btn.addEventListener('click', async () => {
       const label = btn.querySelector('[data-copy-label]') || btn;
       const orig = label.textContent;
+      if (copyStatus) copyStatus.textContent = '';
       try {
         await navigator.clipboard.writeText(btn.dataset.copy);
         label.textContent = 'Copied';
+        requestAnimationFrame(() => {
+          if (copyStatus) copyStatus.textContent = 'Copied Homebrew install command to clipboard.';
+        });
       } catch (e) {
         label.textContent = 'Failed';
+        requestAnimationFrame(() => {
+          if (copyStatus) copyStatus.textContent = 'Could not copy command to clipboard.';
+        });
       }
-      setTimeout(() => { label.textContent = orig; }, 1600);
+      setTimeout(() => {
+        label.textContent = orig;
+        if (copyStatus) copyStatus.textContent = '';
+      }, 1600);
     });
   }
 
@@ -1984,15 +2024,26 @@ try {
       }));
       list.scrollTop = 0;
       selectRow(0);
+      field.setAttribute('aria-expanded', shown.length > 0 ? 'true' : 'false');
+      if (typed && !shown.length) note.textContent = 'No matching commands.';
     }
 
-    function close() {
+    function setOpen(open) {
       const focused = document.activeElement === field;
-      palette.hidden = true;
-      if (focused) show.focus();
+      palette.hidden = !open;
+      show.setAttribute('aria-expanded', open ? 'true' : 'false');
+      field.setAttribute('aria-expanded', open && shown.length > 0 ? 'true' : 'false');
+      if (open) {
+        field.value = '';
+        filter();
+        field.focus({ preventScroll: true });
+      } else if (focused) {
+        show.focus();
+      }
     }
+    function close() { setOpen(false); }
     function run(cmd) {
-      close();
+      setOpen(false);
       cmd.run();
     }
 
@@ -2010,13 +2061,7 @@ try {
       e.preventDefault();
       map[e.key]();
     });
-    show.addEventListener('click', () => {
-      if (!palette.hidden) return close();
-      palette.hidden = false;
-      field.value = '';
-      filter();
-      field.focus({ preventScroll: true });
-    });
+    show.addEventListener('click', () => setOpen(palette.hidden));
 
     themeChanged = () => { renderIni(); if (!palette.hidden) filter(); };
     apply();

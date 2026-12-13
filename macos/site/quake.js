@@ -60,10 +60,10 @@
       '  </nav>' +
       '</div>' +
       '<div class="quake-term">' +
-      '  <div id="quake-out"></div>' +
+      '  <div id="quake-out" role="log" aria-relevant="additions"></div>' +
       '  <form class="quake-line" id="quake-form">' +
-      '    <label for="quake-in" id="quake-prompt"></label>' +
-      '    <input id="quake-in" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Command">' +
+      '    <span class="quake-prompt" id="quake-prompt" aria-hidden="true"></span>' +
+      '    <input id="quake-in" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Quake terminal command">' +
       '  </form>' +
       '</div>';
     document.body.appendChild(quake);
@@ -82,6 +82,7 @@
   var docsCache = null;
   var history = [];
   var histIdx = 0;
+  var lastFocused = null;
 
   function loadDocs() {
     if (docsCache) return Promise.resolve(docsCache);
@@ -486,8 +487,16 @@
     setTimeout(finish, 240);
   }
 
+  quake.addEventListener('close', function () {
+    if (lastFocused && typeof lastFocused.focus === 'function') {
+      lastFocused.focus();
+    }
+    lastFocused = null;
+  });
+
   function toggleQuake() {
     if (quake.open) return hide();
+    lastFocused = document.activeElement;
     if (!out.childNodes.length) {
       print('Shoe ' + VERSION + ' · Quake Terminal. Press Option+` anywhere on macOS.');
       print('Navigate with home, docs, github, open <page>, or grep <query>. Tab completes.', 'b0');

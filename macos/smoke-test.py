@@ -2990,6 +2990,94 @@ class Tests:
             if 'Sanitizer' in line or 'runtime error' in line:
                 raise Failure(f'foot:\n{out}')
 
+    def test_accessibility(self):
+        """Accessibility (VoiceOver): text area, selection range, frame bounds, and status labels"""
+        t = self.Panes(self, 'accessibility')
+        env = {'SHOE_CONTROL_SOCKET': os.path.join(t.tmp, 'c.sock')}
+        t.start(env=env)
+        out = ''
+
+        def perform_sync(action):
+            t.perform(action)
+            action_file = os.path.join(t.tmp, 'action')
+            deadline = time.time() + TIMEOUT
+            while os.path.exists(action_file):
+                if time.time() > deadline or t.foot.poll() is not None:
+                    raise Failure(f'action not consumed: {action}')
+                time.sleep(.02)
+
+        def ax():
+            path = os.path.join(t.tmp, 'accessibility')
+            if os.path.exists(path):
+                os.unlink(path)
+            t.perform('accessibility')
+            wait_for(path)
+            with open(path) as f:
+                return json.load(f)
+
+        try:
+            t.wait('the window', lambda got: len(got) == 1 and subprocess.run(
+                [self.foot, '@', 'ls'], env=dict(ENV, **env), capture_output=True).returncode == 0)
+
+            first_id = str(json.loads(run(self.foot, '@', 'ls', env=dict(ENV, **env)))[0]['id'])
+            run(self.foot, '@', 'set-title', f'--id={first_id}', 'a11y-pane', env=dict(ENV, **env))
+            run(self.foot, '@', 'send-text', f'--id={first_id}', 'echo hello-a11y\\r', env=dict(ENV, **env))
+
+            deadline = time.time() + TIMEOUT
+            info = {}
+            while True:
+                info = ax()
+                if 'hello-a11y' in info.get('value', '') and 'a11y-pane' in info.get('label', ''):
+                    break
+                if time.time() > deadline or t.foot.poll() is not None:
+                    raise Failure(f'accessibility text/label missing: {info}')
+                time.sleep(.05)
+
+            if not info['element'] or info['role'] != 'AXTextArea' or info['roleDescription'] != 'terminal':
+                raise Failure(f'unexpected accessibility role metadata: {info}')
+            expected_utf16 = len(info['value'].encode('utf-16-le')) // 2
+            if info['chars'] != expected_utf16:
+                raise Failure(f'accessibility char count mismatch: {info["chars"]} vs {expected_utf16}')
+            if info['zeroRectW'] <= 0 or info['zeroRectH'] <= 0 or info['firstRectW'] <= 0:
+                raise Failure(f'accessibility frame bounds invalid: {info}')
+
+            # Program status is reflected in both pane accessibilityLabel and tab spoken accessibilityValue
+            perform_sync('newWindowForTab:')
+            t.wait('two tabs', lambda got: len(got) == 2)
+            run(self.foot, '@', 'status', f'--id={first_id}', 'blocked', 'Approve deploy?',
+                env=dict(ENV, **env))
+            run(self.foot, '@', 'focus', f'--id={first_id}', env=dict(ENV, **env))
+            deadline = time.time() + TIMEOUT
+            while True:
+                info = ax()
+                if 'waiting for input' in info.get('label', '') and any(
+                    'Waiting for input' in s for s in info.get('tabLabels', [])
+                ):
+                    break
+                if time.time() > deadline or t.foot.poll() is not None:
+                    raise Failure(f'accessibility status labels missing: {info}')
+                time.sleep(.05)
+
+            # Selecting text by its accessibilityFrameForRange updates accessibilitySelectedTextRange
+            needle = 'hello-a11y'
+            idx = info['value'].index(needle)
+            loc = len(info['value'][:idx].encode('utf-16-le')) // 2
+            length = len(needle.encode('utf-16-le')) // 2
+            perform_sync(f'selectRange {loc} {length}')
+            deadline = time.time() + TIMEOUT
+            while True:
+                info = ax()
+                if info.get('selectedLength', 0) > 0 and needle in info.get('selectedText', ''):
+                    break
+                if time.time() > deadline or t.foot.poll() is not None:
+                    raise Failure(f'accessibility selected range missing: {info}')
+                time.sleep(.05)
+        finally:
+            out = t.quit()
+
+        if t.foot.returncode != 0:
+            raise Failure(f'foot: exit code {t.foot.returncode}\n{out}')
+
     def test_server(self):
         """foot --server, footclient, and the quake terminal"""
         env = dict(ENV, XDG_RUNTIME_DIR=self.tmp)

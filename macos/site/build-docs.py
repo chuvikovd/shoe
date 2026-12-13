@@ -632,10 +632,12 @@ def render_sidebar(pages: list[Page], current: Page) -> str:
 
         # Keep the first ("Start") group unlabeled for calm minimalism, just like Rex
         sec_slug = slugify(section, {})
+        heading_id = f"side-sec-{sec_slug}"
         heading_html = (
-            "" if sec_idx == 0 else f'<h2 class="side-heading" style="--vt:side-h-{sec_slug}">{html.escape(section)}</h2>'
+            "" if sec_idx == 0 else f'<p class="side-heading" id="{heading_id}" style="--vt:side-h-{sec_slug}">{html.escape(section)}</p>'
         )
-        blocks.append(f'<div class="side-group">{heading_html}<ul>{"".join(items)}</ul></div>')
+        list_aria = "" if sec_idx == 0 else f' aria-labelledby="{heading_id}"'
+        blocks.append(f'<div class="side-group">{heading_html}<ul{list_aria}>{"".join(items)}</ul></div>')
     return "\n".join(blocks)
 
 

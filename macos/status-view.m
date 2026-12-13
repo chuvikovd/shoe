@@ -1,5 +1,6 @@
 #import "app.h"
 #import "split-view.h"
+#import "view.h"
 
 #include <string.h>
 
@@ -251,12 +252,15 @@ status_changed(struct terminal *term, bool quiet)
 
     control_status(term);
 
+    const struct seat *seat = app_seat();
     const char *title;
     char *body;
     if (status_to_tell(term, quiet, &title, &body))
         tell(term, title, body);
 
-    const struct seat *seat = app_seat();
+    if (win->view != NULL)
+        [(__bridge FootView *)win->view accessibilityStatusChanged];
+
     if (seat != NULL && seat->kbd_focus == term)
         seen(term);
 

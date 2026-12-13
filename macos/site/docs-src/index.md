@@ -21,12 +21,16 @@ Your shells run inside `shoed`, so they keep going when you quit the app, instal
 
 **One plain-text config file.** Shoe works out of the box with native macOS tabs, animated splits, **Undo Close** (<kbd>⌘Z</kbd>), a global [Quake terminal](windows-and-quake.md) (<kbd>⌥`</kbd>), and automatic shell integration for `zsh`, `bash`, and `fish`. Every menu setting, theme (86 bundled), and custom [shortcut](shortcuts.md) writes cleanly back to `~/.config/shoe/shoe.ini`, with automatic fallback to `foot.ini`. See [Configuration](configuration.md).
 
+**Built with accessibility in mind.** Native AppKit windows and controls pair with an `AXTextArea` terminal grid API for VoiceOver, spoken Command Palette and Switcher navigation, plain-language status labels, Reduce Motion support, and WCAG AAA themes like `modus-operandi` and `modus-vivendi`. See [Accessibility](accessibility.md).
+
 ## Architecture
 
 Shoe is written in C and Objective-C with no Electron, no web view, and no X11/Wayland shim.
 
 | Layer | Implementation |
 | --- | --- |
+| Windows & UI | Native AppKit windows, titlebar tabs, splits, and Secure Keyboard Entry |
+| Accessibility | [VoiceOver](accessibility.md) grid API (`AXTextArea`), spoken palette/switcher navigation, and Reduce Motion |
 | Terminal core | Upstream [foot](https://codeberg.org/dnkl/foot) VT parser, grid, scrollback, sixel, and search engine |
 | Rendering | CPU rendering via `pixman`, handed to Core Animation as zero-copy `IOSurface` frames |
 | Frame pacing | `CADisplayLink`, paused completely when idle or hidden (zero polling) |

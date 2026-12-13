@@ -299,6 +299,7 @@ palette_run(FootCommand *command)
     panel.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary |
         NSWindowCollectionBehaviorTransient;
     panel.delegate = self;
+    panel.accessibilityTitle = @"Command Palette";
     self.panel = panel;
 
     NSVisualEffectView *content = [[NSVisualEffectView alloc] init];
@@ -316,6 +317,7 @@ palette_run(FootCommand *command)
     field.focusRingType = NSFocusRingTypeNone;
     field.delegate = self;
     field.translatesAutoresizingMaskIntoConstraints = NO;
+    field.accessibilityLabel = @"Filter commands";
     self.field = field;
 
     NSBox *line = [[NSBox alloc] init];
@@ -342,6 +344,7 @@ palette_run(FootCommand *command)
     table.delegate = self;
     table.target = self;
     table.action = @selector(clicked:);
+    table.accessibilityLabel = @"Commands";
     self.table = table;
 
     NSScrollView *scroll = [[NSScrollView alloc] init];
@@ -433,6 +436,51 @@ palette_run(FootCommand *command)
     [self layout];
 }
 
+- (void)announceSelectionWithCount:(BOOL)withCount priority:(NSAccessibilityPriorityLevel)priority
+{
+    if (!self.open || !NSWorkspace.sharedWorkspace.isVoiceOverEnabled)
+        return;
+
+    const NSUInteger count = self.shown.count;
+    if (count == 0) {
+        accessibility_announce(@"No matching commands", priority);
+        return;
+    }
+
+    const NSInteger row = self.table.selectedRow;
+    if (row < 0 || (NSUInteger)row >= count)
+        return;
+
+    FootCommand *cmd = self.shown[(NSUInteger)row];
+    NSMutableArray<NSString *> *parts = [NSMutableArray arrayWithObject:cmd.title];
+    if (cmd.shortcut.length > 0)
+        [parts addObject:cmd.shortcut];
+    else if (cmd.checked)
+        [parts addObject:@"checked"];
+    if (withCount) {
+        [parts addObject:[NSString stringWithFormat:@"%lu %@",
+                          (unsigned long)count, count == 1 ? @"match" : @"matches"]];
+    }
+    accessibility_announce([parts componentsJoinedByString:@", "], priority);
+}
+
+- (void)announceFiltered
+{
+    [self announceSelectionWithCount:YES priority:NSAccessibilityPriorityMedium];
+}
+
+- (void)scheduleFilteredAnnouncement
+{
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                             selector:@selector(announceFiltered)
+                                               object:nil];
+    if (NSWorkspace.sharedWorkspace.isVoiceOverEnabled) {
+        [self performSelector:@selector(announceFiltered)
+                   withObject:nil
+                   afterDelay:0.15];
+    }
+}
+
 - (void)show
 {
     switcher_close();
@@ -444,8 +492,11 @@ palette_run(FootCommand *command)
     NSWindow *window = NSApp.keyWindow != nil ? NSApp.keyWindow : NSApp.mainWindow;
     self.commands = commands_of(nil, self.pick != nil);
     self.window = window;
-    self.field.placeholderString = self.pick != nil
-        ? self.prompt : @"Command, setting, machine or theme";
+    NSString *prompt = self.pick != nil && self.prompt.length > 0 ? self.prompt : nil;
+    self.panel.accessibilityTitle = prompt != nil ? prompt : @"Command Palette";
+    self.field.accessibilityLabel = prompt != nil ? prompt : @"Filter commands";
+    self.field.placeholderString = prompt != nil
+        ? prompt : @"Command, setting, machine or theme";
 
     /* Over the window's upper part; without one, the screen's */
     NSRect frame;
@@ -471,6 +522,7 @@ palette_run(FootCommand *command)
     [self filter];
     [self.panel makeKeyAndOrderFront:nil];
     [self.panel makeFirstResponder:self.field];
+    [self scheduleFilteredAnnouncement];
 }
 
 - (void)close
@@ -478,6 +530,9 @@ palette_run(FootCommand *command)
     if (!self.open)
         return;
 
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                             selector:@selector(announceFiltered)
+                                               object:nil];
     self.open = NO;
     self.pick = nil;
     self.commands = self.shown = nil;
@@ -521,14 +576,19 @@ palette_run(FootCommand *command)
     if (count == 0)
         return;
 
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                             selector:@selector(announceFiltered)
+                                               object:nil];
     row = MAX(0, MIN(row, count - 1));
     [self.table selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
     [self.table scrollRowToVisible:row];
+    [self announceSelectionWithCount:NO priority:NSAccessibilityPriorityHigh];
 }
 
 - (void)controlTextDidChange:(NSNotification *)notification
 {
     [self filter];
+    [self scheduleFilteredAnnouncement];
 }
 
 /* The field has the keyboard: the keys that are the list's */

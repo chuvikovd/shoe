@@ -650,6 +650,7 @@ glyph_cell(NSTableView *table)
     panel.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary |
         NSWindowCollectionBehaviorTransient;
     panel.delegate = self;
+    panel.accessibilityTitle = @"Switch Terminal";
     __weak FootSwitcher *weak_self = self;
     panel.onKey = ^BOOL(NSEvent *event) {
         return [weak_self handleKeyEquivalent:event];
@@ -672,6 +673,7 @@ glyph_cell(NSTableView *table)
     field.delegate = self;
     field.translatesAutoresizingMaskIntoConstraints = NO;
     field.placeholderString = @"Switch terminal by title, folder, host, program or status";
+    field.accessibilityLabel = @"Filter terminals";
     self.field = field;
 
     NSBox *line = [[NSBox alloc] init];
@@ -706,6 +708,7 @@ glyph_cell(NSTableView *table)
     table.delegate = self;
     table.target = self;
     table.action = @selector(clicked:);
+    table.accessibilityLabel = @"Open terminals";
     self.table = table;
 
     NSScrollView *scroll = [[NSScrollView alloc] init];
@@ -935,6 +938,7 @@ glyph_cell(NSTableView *table)
     [self filter];
     [self.panel makeKeyAndOrderFront:nil];
     [self.panel makeFirstResponder:self.field];
+    [self scheduleFilteredAnnouncement];
 }
 
 - (void)closeRestoringFocus:(BOOL)restore
@@ -942,6 +946,9 @@ glyph_cell(NSTableView *table)
     if (!self.open)
         return;
 
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                             selector:@selector(announceFiltered)
+                                               object:nil];
     self.open = NO;
     self.entries = self.shown = nil;
     [self.table reloadData];
@@ -1091,20 +1098,78 @@ row_digit_for_keycode(unsigned short code)
         [self focusEntry:self.shown[row]];
 }
 
+- (void)announceSelectionWithCount:(BOOL)withCount priority:(NSAccessibilityPriorityLevel)priority
+{
+    if (!self.open || !NSWorkspace.sharedWorkspace.isVoiceOverEnabled)
+        return;
+
+    const NSUInteger count = self.shown.count;
+    if (count == 0) {
+        accessibility_announce(@"No matching terminals", priority);
+        return;
+    }
+
+    const NSInteger row = self.table.selectedRow;
+    if (row < 0 || (NSUInteger)row >= count)
+        return;
+
+    FootTerminalEntry *e = self.shown[(NSUInteger)row];
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    if (e.title.length > 0)
+        [parts addObject:e.title];
+    if (e.statusLabel.length > 0)
+        [parts addObject:e.statusLabel];
+    if (e.hostBadge.length > 0)
+        [parts addObject:e.hostBadge];
+    else if (e.quake)
+        [parts addObject:@"Quake"];
+    if (e.subtitle.length > 0)
+        [parts addObject:e.subtitle];
+    if (e.current)
+        [parts addObject:@"current"];
+    if (withCount) {
+        [parts addObject:[NSString stringWithFormat:@"%lu %@",
+                          (unsigned long)count, count == 1 ? @"terminal" : @"terminals"]];
+    }
+    accessibility_announce([parts componentsJoinedByString:@", "], priority);
+}
+
+- (void)announceFiltered
+{
+    [self announceSelectionWithCount:YES priority:NSAccessibilityPriorityMedium];
+}
+
+- (void)scheduleFilteredAnnouncement
+{
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                             selector:@selector(announceFiltered)
+                                               object:nil];
+    if (NSWorkspace.sharedWorkspace.isVoiceOverEnabled) {
+        [self performSelector:@selector(announceFiltered)
+                   withObject:nil
+                   afterDelay:0.15];
+    }
+}
+
 - (void)select:(NSInteger)row
 {
     const NSInteger count = self.shown.count;
     if (count == 0)
         return;
 
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                             selector:@selector(announceFiltered)
+                                               object:nil];
     row = MAX(0, MIN(row, count - 1));
     [self.table selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
     [self.table scrollRowToVisible:row];
+    [self announceSelectionWithCount:NO priority:NSAccessibilityPriorityHigh];
 }
 
 - (void)controlTextDidChange:(NSNotification *)notification
 {
     [self filter];
+    [self scheduleFilteredAnnouncement];
 }
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)selector
@@ -1145,6 +1210,8 @@ row_digit_for_keycode(unsigned short code)
         NSTableCellView *cell = glyph_cell(table);
         cell.textField.stringValue = status_glyph(e.status, e.progress);
         cell.textField.textColor = status_color(e.status);
+        /* Status text is read in the meta column; hide raw geometric glyph from VoiceOver */
+        [cell.textField setAccessibilityElement:NO];
         return cell;
     }
 

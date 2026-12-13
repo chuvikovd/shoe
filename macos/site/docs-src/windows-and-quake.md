@@ -5,7 +5,7 @@ section: Features
 order: 4
 ---
 
-Shoe uses native AppKit windows, tabs, and split containers so scrolling, trackpad gestures, window management, VoiceOver, and Secure Keyboard Entry behave like a first-class Mac app.
+Shoe uses native AppKit windows, tabs, and split containers so scrolling, trackpad gestures, window management, [VoiceOver & Accessibility](accessibility.md), and Secure Keyboard Entry behave like a first-class Mac app.
 
 ## Tabs
 

@@ -122,6 +122,20 @@ find_superview(NSView *view, NSString *name)
 
 @end
 
+/* Tab accessory label: speaks plain-language status to VoiceOver instead of geometric glyphs */
+@interface FootTabLabel : NSTextField
+@property (nonatomic, copy) NSString *spokenValue;
+@end
+
+@implementation FootTabLabel
+
+- (id)accessibilityValue
+{
+    return self.spokenValue != nil ? self.spokenValue : [super accessibilityValue];
+}
+
+@end
+
 /* Quiet titlebar button for Switch Terminal (fixed size + subtle corner status dot) */
 @interface FootSwitcherButton : NSButton
 @property (nonatomic) BOOL hovered;
@@ -214,7 +228,7 @@ find_superview(NSView *view, NSString *name)
 @end
 
 @implementation FootWindow {
-    NSTextField *_shortcut;
+    FootTabLabel *_shortcut;
     id _shortcutObserver;
 
     /* What its terminals' programs say (the most urgent of it) */
@@ -256,7 +270,7 @@ find_superview(NSView *view, NSString *name)
     if (self == nil)
         return nil;
 
-    _shortcut = [NSTextField labelWithString:@""];
+    _shortcut = [FootTabLabel labelWithString:@""];
     _shortcut.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
     [_shortcut setContentCompressionResistancePriority:NSLayoutPriorityWindowSizeStayPut
                                         forOrientation:NSLayoutConstraintOrientationHorizontal];
@@ -313,24 +327,30 @@ find_superview(NSView *view, NSString *name)
 
     /* The status, before it (tabs only: a window alone has no place for it) */
     NSString *sign = nil;
+    NSString *sign_label = nil;
     NSColor *sign_color = color;
     if (tabs.count > 1) {
         switch (_status) {
         case STATUS_BLOCKED:
             sign = @"●";
+            sign_label = @"Waiting for input";
             sign_color = NSColor.systemOrangeColor;
             break;
         case STATUS_ERROR:
             sign = @"✕";
+            sign_label = @"Error";
             sign_color = NSColor.systemRedColor;
             break;
         case STATUS_DONE:
             sign = @"✓";
+            sign_label = @"Done";
             sign_color = NSColor.systemGreenColor;
             break;
         case STATUS_WORKING:
             sign = _progress < 0 ? @"◌" : _progress < 25 ? @"○" : _progress < 50 ? @"◔"
                  : _progress < 75 ? @"◑" : _progress < 100 ? @"◕" : @"●";
+            sign_label = _progress >= 0
+                ? [NSString stringWithFormat:@"Working %d%%", _progress] : @"Working";
             break;
         case STATUS_IDLE:
         case STATUS_NONE:
@@ -352,14 +372,27 @@ find_superview(NSView *view, NSString *name)
 
     if (![_shortcut.attributedStringValue isEqualToAttributedString:label])
         _shortcut.attributedStringValue = label;
+
+    /* Readable spoken value so VoiceOver does not read raw geometric shapes */
+    NSMutableArray<NSString *> *ax = [NSMutableArray array];
+    if (sign_label != nil) {
+        [ax addObject:_shortcut.toolTip.length > 0
+            ? [NSString stringWithFormat:@"%@: %@", sign_label, _shortcut.toolTip] : sign_label];
+    }
+    if (text.length > 0)
+        [ax addObject:text];
+    NSString *spoken = ax.count > 0 ? [ax componentsJoinedByString:@", "] : nil;
+    _shortcut.spokenValue = spoken;
+    _shortcut.accessibilityLabel = spoken;
 }
 
 - (void)setStatus:(enum status_state)state progress:(int)progress toolTip:(NSString *)tip
 {
-    if (!(tip == _shortcut.toolTip || [tip isEqualToString:_shortcut.toolTip]))
+    const BOOL tip_changed = !(tip == _shortcut.toolTip || [tip isEqualToString:_shortcut.toolTip]);
+    if (tip_changed)
         _shortcut.toolTip = tip;
 
-    if (state == _status && progress == _progress)
+    if (state == _status && progress == _progress && !tip_changed)
         return;
 
     _status = state;
@@ -870,9 +903,15 @@ find_superview(NSView *view, NSString *name)
         _waitingButton.toolTip = _waitingDetail.length > 0
             ? [NSString stringWithFormat:@"Switch Terminal (⌘P) · %@", _waitingDetail]
             : @"Switch Terminal (⌘P)";
+        _waitingButton.accessibilityLabel = _waitingDetail.length > 0
+            ? [NSString stringWithFormat:@"Switch Terminal, %@", _waitingDetail]
+            : @"Switch Terminal";
+        _waitingButton.accessibilityHelp = @"⌘P";
     } else {
         _waitingButton.dotColor = nil;
         _waitingButton.toolTip = @"Switch Terminal (⌘P)";
+        _waitingButton.accessibilityLabel = @"Switch Terminal";
+        _waitingButton.accessibilityHelp = @"⌘P";
     }
     _waitingButton.cutoutColor = _titlebarColor;
     [_waitingButton refreshAppearance];

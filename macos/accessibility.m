@@ -12,6 +12,7 @@
 #include "composed.h"
 #include "grid.h"
 #include "selection.h"
+#include "status.h"
 #include "terminal.h"
 #include "util.h"
 #include "xmalloc.h"
@@ -34,10 +35,28 @@
 @property (nonatomic) NSMutableData *line_starts;   /* NSUInteger, per row */
 @property (nonatomic) NSMutableData *columns;       /* uint16_t, per character */
 @property (nonatomic) NSUInteger caret;
+@property (nonatomic) NSRange selected;
 @end
 
 @implementation FootScreenText
 @end
+
+void
+accessibility_announce(NSString *message, NSAccessibilityPriorityLevel priority)
+{
+    if (message.length == 0 || !NSWorkspace.sharedWorkspace.isVoiceOverEnabled)
+        return;
+
+    id target = NSApp.keyWindow != nil ? (id)NSApp.keyWindow
+        : NSApp.mainWindow != nil ? (id)NSApp.mainWindow : (id)NSApp;
+    NSAccessibilityPostNotificationWithUserInfo(
+        target,
+        NSAccessibilityAnnouncementRequestedNotification,
+        @{
+            NSAccessibilityAnnouncementKey: message,
+            NSAccessibilityPriorityKey: @(priority),
+        });
+}
 
 static void
 put_char(NSMutableData *text, NSMutableData *columns, char32_t wc, uint16_t col)
@@ -99,6 +118,7 @@ screen_text_create(struct terminal *term)
     const int cursor_row = cursor_row_in_view(term);
     const int cursor_col = term->grid->cursor.point.col;
     NSUInteger *line_starts = screen.line_starts.mutableBytes;
+    NSUInteger sel_start = NSNotFound, sel_end = 0;
 
     for (int r = 0; r < term->rows; r++) {
         const struct row *row = grid_row_in_view(term->grid, r);
@@ -110,9 +130,15 @@ screen_text_create(struct terminal *term)
             end--;
 
         for (int col = 0; col < end; col++) {
+            const NSUInteger before = text.length / sizeof(unichar);
             if (r == cursor_row && col == cursor_col)
-                screen.caret = text.length / sizeof(unichar);
+                screen.caret = before;
             put_cell(text, screen.columns, term, &row->cells[col], col);
+            if (row->cells[col].attrs.selected) {
+                if (sel_start == NSNotFound)
+                    sel_start = before;
+                sel_end = text.length / sizeof(unichar);
+            }
         }
 
         if (r == cursor_row && cursor_col >= end)
@@ -120,6 +146,12 @@ screen_text_create(struct terminal *term)
 
         put_char(text, screen.columns, U'\n', end);
     }
+
+    /* Rectangular block selections are non-contiguous and cannot be represented by a single NSRange */
+    const bool linear_selection = term->selection.kind != SELECTION_BLOCK;
+    screen.selected = linear_selection && sel_start != NSNotFound && sel_end > sel_start
+        ? NSMakeRange(sel_start, sel_end - sel_start)
+        : NSMakeRange(screen.caret, 0);
 
     screen.string = [[NSString alloc] initWithBytes:text.bytes
                                              length:text.length
@@ -160,6 +192,12 @@ screen_text_create(struct terminal *term)
                afterDelay:NOTIFICATION_DELAY];
 }
 
+- (void)accessibilityStatusChanged
+{
+    if (NSWorkspace.sharedWorkspace.isVoiceOverEnabled)
+        NSAccessibilityPostNotification(self, NSAccessibilityTitleChangedNotification);
+}
+
 - (void)accessibilityInvalidate
 {
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
@@ -181,13 +219,42 @@ screen_text_create(struct terminal *term)
     return @"terminal";
 }
 
-/* The pane's title: the window's is the focused pane's */
+/* The pane's title (plus active program status, if any) */
 - (NSString *)accessibilityLabel
 {
     const struct wl_window *win = self.win;
     NSString *title = win != NULL && win->title != NULL
         ? [NSString stringWithUTF8String:win->title] : nil;
-    return title != nil ? title : self.window.title;
+    NSString *base = title != nil ? title : self.window.title;
+
+    struct terminal *term = self.term;
+    struct status_record status;
+    if (term == NULL || !status_get(term, &status))
+        return base;
+
+    NSString *state = nil;
+    switch (status.state) {
+    case STATUS_BLOCKED: state = @"waiting for input"; break;
+    case STATUS_ERROR:   state = @"error"; break;
+    case STATUS_DONE:    state = @"done"; break;
+    case STATUS_WORKING:
+        state = status.progress >= 0
+            ? [NSString stringWithFormat:@"working %d%%", status.progress] : @"working";
+        break;
+    default:
+        break;
+    }
+    if (state == nil)
+        return base;
+
+    const char *detail = status.msg != NULL ? status.msg : status.title;
+    if (detail != NULL && detail[0] != '\0') {
+        NSString *text = [NSString stringWithUTF8String:detail];
+        if (text.length > 0)
+            state = [NSString stringWithFormat:@"%@: %@", state, text];
+    }
+
+    return base.length > 0 ? [NSString stringWithFormat:@"%@, %@", base, state] : state;
 }
 
 - (id)accessibilityValue
@@ -214,7 +281,8 @@ screen_text_create(struct terminal *term)
 
 - (NSRange)accessibilitySelectedTextRange
 {
-    return NSMakeRange(self.screenText.caret, 0);
+    FootScreenText *screen = self.screenText;
+    return screen != nil ? screen.selected : NSMakeRange(0, 0);
 }
 
 - (NSRange)accessibilityVisibleCharacterRange
@@ -282,16 +350,24 @@ screen_text_create(struct terminal *term)
 {
     FootScreenText *screen = self.screenText;
     struct terminal *term = self.term;
-    if (screen == nil || NSMaxRange(range) > screen.string.length)
+    if (screen == nil || screen.string.length == 0 || NSMaxRange(range) > screen.string.length)
         return NSZeroRect;
 
     const uint16_t *columns = screen.columns.bytes;
-    const NSInteger line = [self accessibilityLineForIndex:range.location];
+    const NSUInteger max_idx = screen.string.length - 1;
+    const NSUInteger loc = MIN(range.location, max_idx);
+    const NSInteger line = [self accessibilityLineForIndex:loc];
     const NSRange line_range = [self accessibilityRangeForLine:line];
 
-    const NSUInteger last = MIN(NSMaxRange(range), NSMaxRange(line_range)) - 1;
-    const int start_col = range.location < screen.string.length ? columns[range.location] : 0;
-    const int end_col = range.length > 0 ? columns[MAX(last, range.location)] + 1 : start_col + 1;
+    const int start_col = MIN((int)columns[loc], MAX(term->cols - 1, 0));
+    int end_col = start_col + 1;
+    if (range.length > 0 && range.location < screen.string.length) {
+        const NSUInteger end = MIN(NSMaxRange(range), NSMaxRange(line_range));
+        const NSUInteger last = MIN(end > range.location ? end - 1 : range.location, max_idx);
+        end_col = MIN((int)columns[last] + 1, term->cols);
+        if (end_col <= start_col)
+            end_col = start_col + 1;
+    }
 
     /* Points */
     const float scale = term->scale;

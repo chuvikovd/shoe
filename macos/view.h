@@ -50,6 +50,7 @@
 /* Accessibility: VoiceOver (accessibility.m) */
 @interface FootView (Accessibility)
 - (void)accessibilityFrameRendered;
+- (void)accessibilityStatusChanged;
 - (void)accessibilityInvalidate;
 @end
 

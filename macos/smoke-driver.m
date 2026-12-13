@@ -372,6 +372,46 @@ poll_action(void)
 
     [[NSFileManager defaultManager] removeItemAtPath:action_path error:nil];
 
+    if ([action isEqualToString:@"accessibility"]) {
+        NSView *pane = nil;
+        for (NSView *view in splits.subviews) {
+            if ([NSStringFromClass([view class]) isEqualToString:@"FootView"]) {
+                pane = view;
+                break;
+            }
+        }
+        NSMutableDictionary *info = [NSMutableDictionary dictionary];
+        if (pane != nil) {
+            NSString *val = [pane accessibilityValue] ?: @"";
+            const NSRange sel = [pane accessibilitySelectedTextRange];
+            const NSRect zero_rect = [pane accessibilityFrameForRange:NSMakeRange(0, 0)];
+            const NSRect first_rect = val.length > 0
+                ? [pane accessibilityFrameForRange:NSMakeRange(0, 1)] : NSZeroRect;
+            info[@"element"] = @([pane isAccessibilityElement]);
+            info[@"role"] = [pane accessibilityRole] ?: @"";
+            info[@"roleDescription"] = [pane accessibilityRoleDescription] ?: @"";
+            info[@"label"] = [pane accessibilityLabel] ?: @"";
+            info[@"value"] = val;
+            info[@"chars"] = @([pane accessibilityNumberOfCharacters]);
+            info[@"selectedText"] = [pane accessibilitySelectedText] ?: @"";
+            info[@"selectedLocation"] = @(sel.location);
+            info[@"selectedLength"] = @(sel.length);
+            info[@"zeroRectW"] = @(zero_rect.size.width);
+            info[@"zeroRectH"] = @(zero_rect.size.height);
+            info[@"firstRectW"] = @(first_rect.size.width);
+            info[@"firstRectH"] = @(first_rect.size.height);
+        }
+        NSMutableArray *tab_ax = [NSMutableArray array];
+        for (NSWindow *tab in splits.window.tabbedWindows ?: @[splits.window]) {
+            NSView *acc = tab.tab.accessoryView;
+            id axval = [acc accessibilityValue];
+            [tab_ax addObject:[axval isKindOfClass:[NSString class]] ? axval : (acc.accessibilityLabel ?: @"")];
+        }
+        info[@"tabLabels"] = tab_ax;
+        write_json(@"accessibility", info);
+        return;
+    }
+
     if ([action isEqualToString:@"windows"]) {
         NSMutableArray *windows = [NSMutableArray array];
         for (NSWindow *window in NSApp.orderedWindows) {
@@ -494,6 +534,36 @@ poll_action(void)
             }
         }
         fprintf(stderr, "smoke-driver: %s: no such item\n", action.UTF8String);
+        return;
+    }
+
+    if ([action hasPrefix:@"selectRange "]) {
+        NSArray<NSString *> *parts = [[action substringFromIndex:12] componentsSeparatedByString:@" "];
+        if (parts.count == 2) {
+            const NSUInteger loc = (NSUInteger)MAX(0, parts[0].integerValue);
+            const NSUInteger len = (NSUInteger)MAX(1, parts[1].integerValue);
+            for (NSView *view in splits.subviews) {
+                if ([NSStringFromClass([view class]) isEqualToString:@"FootView"]) {
+                    NSString *val = [view accessibilityValue] ?: @"";
+                    if (loc + len <= val.length) {
+                        const NSRect s0 = [view accessibilityFrameForRange:NSMakeRange(loc, 1)];
+                        const NSRect s1 = [view accessibilityFrameForRange:NSMakeRange(loc + len - 1, 1)];
+                        if (!NSIsEmptyRect(s0) && !NSIsEmptyRect(s1)) {
+                            const NSRect r0 = [view convertRect:[view.window convertRectFromScreen:s0]
+                                                       fromView:nil];
+                            const NSRect r1 = [view convertRect:[view.window convertRectFromScreen:s1]
+                                                       fromView:nil];
+                            const NSPoint from = NSMakePoint(NSMidX(r0), NSMidY(r0));
+                            const NSPoint to = NSMakePoint(NSMidX(r1), NSMidY(r1));
+                            [view mouseDown:mouse_event(view, NSEventTypeLeftMouseDown, from)];
+                            [view mouseDragged:mouse_event(view, NSEventTypeLeftMouseDragged, to)];
+                            [view mouseUp:mouse_event(view, NSEventTypeLeftMouseUp, to)];
+                        }
+                    }
+                    break;
+                }
+            }
+        }
         return;
     }
 
