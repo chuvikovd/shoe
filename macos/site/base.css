@@ -290,11 +290,6 @@ kbd {
 .quake-nav a.is-active {
   color: var(--t-fg);
 }
-.quake-nav a.is-active {
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  text-decoration-color: var(--t-r4);
-}
 .quake-term {
   display: flex;
   flex-direction: column;
@@ -315,14 +310,7 @@ kbd {
   text-decoration-color: rgba(122, 162, 247, 0.45);
 }
 .quake-link:hover { text-decoration-color: currentColor; }
-.quake-line {
-  display: flex;
-  gap: 8px;
-  border-radius: 4px;
-}
-.quake-line:focus-within {
-  box-shadow: inset 0 -2px 0 rgba(255, 255, 255, 0.72);
-}
+.quake-line { display: flex; gap: 8px; }
 .quake-line .quake-prompt { color: var(--t-r5); font-weight: 600; flex-shrink: 0; }
 #quake-in {
   flex: 1;
