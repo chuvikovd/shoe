@@ -96,6 +96,10 @@ dist: ## Build Shoe.app for distribution: universal, notarized, zipped (no relea
 publish: ## Publish a release: GitHub, Sparkle, Homebrew (asks for everything)
 	@macos/publish.sh
 
+.PHONY: stats
+stats: ## Show GitHub release downloads, Sparkle checks, and traffic (ARGS=--all|--json)
+	@python3 macos/stats.py $(ARGS)
+
 ##@ More
 
 .PHONY: sync
