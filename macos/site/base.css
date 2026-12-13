@@ -191,6 +191,8 @@ kbd {
   color: var(--ink-4);
 }
 .nav-link {
+  padding: 3px 6px;
+  margin: -3px -6px;
   border-radius: 6px;
   transition: color 0.15s ease;
 }
