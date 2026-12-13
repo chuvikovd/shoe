@@ -31,7 +31,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "Shoe",
-  "softwareVersion": "1.0.4",
+  "softwareVersion": "1.0.5",
   "description": "A fast, native macOS persistent terminal emulator and multiplexer.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS 14 or later",
@@ -290,6 +290,7 @@ try {
   margin: 0 auto;
 }
 .stage-tabs {
+  position: relative;
   display: inline-flex;
   flex-wrap: nowrap;
   max-width: 100%;
@@ -300,7 +301,25 @@ try {
   background: rgba(255, 255, 255, 0.07);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
+.stage-pill {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  z-index: 0;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  will-change: transform, width;
+}
+.stage-tabs.is-ready .stage-pill {
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+              width 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
 .stage-tab {
+  position: relative;
+  z-index: 1;
   appearance: none;
   border: 0;
   background: transparent;
@@ -311,13 +330,41 @@ try {
   border-radius: 999px;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: color 0.22s ease;
 }
 .stage-tab:hover { color: #fff; }
 .stage-tab[aria-selected="true"] {
-  background: #ffffff;
   color: #0a0a0a;
 }
+.stage-tabs:not(.is-ready) .stage-tab[aria-selected="true"] {
+  background: #ffffff;
+}
+.stage-panes {
+  display: grid;
+  align-items: start;
+}
+.stage-pane {
+  grid-area: 1 / 1;
+  min-width: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(0);
+  transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+              visibility 0s linear 0.22s;
+}
+.stage-pane.is-active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateX(0);
+  transition: opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1) 0.04s,
+              transform 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.04s,
+              visibility 0s linear 0s;
+}
+.stage-pane.exit-left { transform: translateX(-14px); }
+.stage-pane.exit-right { transform: translateX(14px); }
 
 .info-panel {
   background: var(--surface);
@@ -1094,6 +1141,7 @@ try {
   .feature-list li { gap: 12px; padding: 11px 0; font-size: 13.5px; }
   .feature-list li span.muted { font-size: 11.5px; }
   .stage-tabs { display: flex; width: 100%; gap: 2px; padding: 3px; }
+  .stage-pill { top: 3px; bottom: 3px; }
   .stage-tab { flex: 1 1 auto; padding: 8px 6px; font-size: clamp(11px, 3.2vw, 13px); text-align: center; }
   .stage .term { font-size: 11px; padding: 10px; white-space: pre; word-break: normal; overflow-x: auto; scrollbar-width: none; }
   .daemon-box { font-size: 11px; padding: 9px 11px; gap: 4px 8px; }
@@ -1188,6 +1236,7 @@ try {
   @keyframes quake-in { from { opacity: 0; } }
   @keyframes quake-out { to { opacity: 0; } }
   .desk .win, .desk-empty, .machine > * { transition: none !important; }
+  .stage-pill, .stage-pane, .stage-pane.is-active { transition: none !important; transform: none !important; }
   .blink .cur { animation: none; }
 }
 </style>
@@ -1231,7 +1280,7 @@ try {
     </button>
   </div>
   <span class="sr-only" id="copy-status" aria-live="polite"></span>
-  <p class="hero-meta"><a href="https://github.com/gobijan/shoe/releases/latest" id="hero-version" target="_blank" rel="noopener">v1.0.4</a> · Apple silicon &amp; Intel · Signed &amp; notarized · MIT license · <a href="https://github.com/gobijan/shoe" target="_blank" rel="noopener">View on GitHub</a></p>
+  <p class="hero-meta"><a href="https://github.com/gobijan/shoe/releases/latest" id="hero-version" target="_blank" rel="noopener">v1.0.5</a> · Apple silicon &amp; Intel · Signed &amp; notarized · MIT license · <a href="https://github.com/gobijan/shoe" target="_blank" rel="noopener">View on GitHub</a></p>
 
   <figure class="hero-shot" id="demo">
     <div class="hero-video-frame" id="hero-video-frame">
@@ -1250,13 +1299,15 @@ try {
   <div class="stage">
     <div class="stage-inner">
       <div class="stage-tabs" role="tablist" aria-label="Interactive demos">
+        <span class="stage-pill" id="stage-pill" aria-hidden="true"></span>
         <button class="stage-tab" type="button" role="tab" id="tab-local" aria-selected="true" aria-controls="pane-local" tabindex="0" data-tab="local">Local Sessions</button>
         <button class="stage-tab" type="button" role="tab" id="tab-remote" aria-selected="false" aria-controls="pane-remote" tabindex="-1" data-tab="remote">SSH Remotes</button>
         <button class="stage-tab" type="button" role="tab" id="tab-ports" aria-selected="false" aria-controls="pane-ports" tabindex="-1" data-tab="ports">Port Forwarding</button>
       </div>
 
+      <div class="stage-panes">
       <!-- TAB 1: LOCAL SESSIONS -->
-      <div class="stage-pane" id="pane-local" role="tabpanel" aria-labelledby="tab-local">
+      <div class="stage-pane is-active" id="pane-local" role="tabpanel" aria-labelledby="tab-local">
         <div class="desk" id="demo-desk">
           <div class="win">
             <div class="win-bar" aria-hidden="true"><i></i><i></i><i></i><span>ping 1.1.1.1</span></div>
@@ -1277,7 +1328,7 @@ try {
       </div>
 
       <!-- TAB 2: SSH REMOTES -->
-      <div class="stage-pane" id="pane-remote" role="tabpanel" aria-labelledby="tab-remote" hidden>
+      <div class="stage-pane" id="pane-remote" role="tabpanel" aria-labelledby="tab-remote" aria-hidden="true" inert>
         <div class="machine" id="remote-mac">
           <p class="machine-name" id="remote-mac-name">This Mac</p>
           <div class="win">
@@ -1301,7 +1352,7 @@ try {
       </div>
 
       <!-- TAB 3: PORT FORWARDING -->
-      <div class="stage-pane" id="pane-ports" role="tabpanel" aria-labelledby="tab-ports" hidden>
+      <div class="stage-pane" id="pane-ports" role="tabpanel" aria-labelledby="tab-ports" aria-hidden="true" inert>
         <div class="machine">
           <p class="machine-name">This Mac</p>
           <div class="win">
@@ -1327,6 +1378,7 @@ try {
           <button class="stage-btn" type="button" id="ports-toggle"><kbd>⌘</kbd> click localhost:3000</button>
           <p class="demo-caption" id="ports-note" role="status">Click any localhost URL on a remote host. No manual ssh -L needed.</p>
         </div>
+      </div>
       </div>
     </div>
   </div>
@@ -1661,19 +1713,72 @@ try {
     syncVideoUI();
   }
 
-  // -- Stage tabs (Local / SSH / Ports) with WAI-ARIA keyboard navigation --
+  // -- Stage tabs (Local / SSH / Ports) with sliding pill & directional transition --
+  const stageTabsWrap = $('.stage-tabs');
+  const stagePill = $('#stage-pill');
   const stageTabs = [...document.querySelectorAll('.stage-tab')];
+  const stagePanes = [...document.querySelectorAll('.stage-pane')];
+  let activeStageIdx = 0;
+
+  function syncStagePill() {
+    const active = stageTabs[activeStageIdx];
+    if (!active || !stagePill) return;
+    stagePill.style.width = active.offsetWidth + 'px';
+    stagePill.style.transform = `translateX(${active.offsetLeft}px)`;
+  }
+
   function activateStageTab(tab, moveFocus) {
-    const target = tab.dataset.tab;
-    stageTabs.forEach((t) => {
-      const sel = t === tab;
+    const nextIdx = stageTabs.indexOf(tab);
+    if (nextIdx === -1) return;
+    const prevIdx = activeStageIdx;
+    const dir = nextIdx >= prevIdx ? 1 : -1;
+    activeStageIdx = nextIdx;
+
+    stageTabs.forEach((t, i) => {
+      const sel = i === nextIdx;
       t.setAttribute('aria-selected', sel ? 'true' : 'false');
       t.tabIndex = sel ? 0 : -1;
     });
-    document.querySelectorAll('.stage-pane').forEach((p) => {
-      p.hidden = p.id !== 'pane-' + target;
+    syncStagePill();
+
+    const targetId = 'pane-' + tab.dataset.tab;
+    stagePanes.forEach((p) => {
+      const active = p.id === targetId;
+      p.classList.remove('exit-left', 'exit-right');
+      if (active) {
+        if (nextIdx !== prevIdx && !reducedMotion.matches) {
+          p.style.transition = 'none';
+          p.style.opacity = '0';
+          p.style.transform = `translateX(${dir * 16}px)`;
+          void p.offsetWidth;
+          p.style.transition = '';
+          p.style.opacity = '';
+          p.style.transform = '';
+        }
+        p.inert = false;
+        p.removeAttribute('aria-hidden');
+        p.classList.add('is-active');
+      } else {
+        if (p.classList.contains('is-active') && nextIdx !== prevIdx && !reducedMotion.matches) {
+          p.classList.add(dir > 0 ? 'exit-left' : 'exit-right');
+        }
+        p.classList.remove('is-active');
+        p.inert = true;
+        p.setAttribute('aria-hidden', 'true');
+      }
+      p.dispatchEvent(new CustomEvent('stage-active'));
     });
     if (moveFocus) tab.focus();
+  }
+
+  if (stageTabsWrap && stagePill) {
+    syncStagePill();
+    requestAnimationFrame(() => stageTabsWrap.classList.add('is-ready'));
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(syncStagePill).observe(stageTabsWrap);
+    }
+    window.addEventListener('resize', syncStagePill);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(syncStagePill);
   }
   stageTabs.forEach((tab, idx) => {
     tab.addEventListener('click', () => activateStageTab(tab, false));
@@ -1694,7 +1799,7 @@ try {
   function everySecondWhileVisible(el, render) {
     let timer = 0, visible = false;
     const tick = () => {
-      const on = visible && !document.hidden;
+      const on = visible && !document.hidden && el.classList.contains('is-active');
       clearInterval(timer);
       timer = on && !reducedMotion.matches ? setInterval(render, 1000) : 0;
       if (on) render();
@@ -1703,6 +1808,7 @@ try {
       visible = entry.isIntersecting;
       tick();
     }).observe(el);
+    el.addEventListener('stage-active', tick);
     document.addEventListener('visibilitychange', tick);
   }
   const termLine = (text, cls) => {
