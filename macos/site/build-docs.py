@@ -14,6 +14,7 @@ Zero external dependencies (Python 3 standard library only).
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import re
@@ -46,11 +47,99 @@ CALLOUT_LABELS = {
 }
 
 
+_ASSET_HASH_CACHE: dict[Path, str] = {}
+
+
+def asset_hash(path: Path) -> str:
+    resolved = path.resolve()
+    if resolved not in _ASSET_HASH_CACHE:
+        if not resolved.is_file():
+            return ""
+        _ASSET_HASH_CACHE[resolved] = hashlib.sha256(resolved.read_bytes()).hexdigest()[:8]
+    return _ASSET_HASH_CACHE[resolved]
+
+
+def bust_url(url: str, base_dir: Path) -> str:
+    """Append ?v=<8-char sha256> to a relative local asset URL when the file exists."""
+    clean = url.split("?", 1)[0]
+    h = asset_hash(base_dir / clean)
+    return f"{clean}?v={h}" if h else url
+
+
+def bust_index_html() -> None:
+    """Stamp content hashes onto asset references in macos/site/index.html (used by CI deploy)."""
+    text = INDEX_HTML.read_text("utf-8")
+    assets = (
+        "base.css",
+        "theme.js",
+        "themes.js",
+        "quake.js",
+        "demo.mp4",
+        "demo.webp",
+        "splits.webp",
+        "splits-small.webp",
+        "switcher.webp",
+        "switcher-small.webp",
+        "favicon.svg",
+    )
+    for name in assets:
+        h = asset_hash(SITE_DIR / name)
+        if not h:
+            continue
+        pat = re.compile(rf'(?<![A-Za-z0-9_./-]){re.escape(name)}(?:\?v=[0-9a-f]+)?(?=["\')\s])')
+        text = pat.sub(f"{name}?v={h}", text)
+    INDEX_HTML.write_text(text, "utf-8")
+
+
 @dataclass
 class Heading:
     level: int
     text: str
     slug: str
+
+
+_ASSET_HASH_CACHE: dict[Path, str] = {}
+
+
+def asset_hash(path: Path) -> str:
+    resolved = path.resolve()
+    if resolved not in _ASSET_HASH_CACHE:
+        if not resolved.is_file():
+            return ""
+        _ASSET_HASH_CACHE[resolved] = hashlib.sha256(resolved.read_bytes()).hexdigest()[:8]
+    return _ASSET_HASH_CACHE[resolved]
+
+
+def bust_url(url: str, base_dir: Path) -> str:
+    """Append ?v=<8-char sha256> to a relative local asset URL when the file exists."""
+    clean = url.split("?", 1)[0]
+    h = asset_hash(base_dir / clean)
+    return f"{clean}?v={h}" if h else url
+
+
+def bust_index_html() -> None:
+    """Stamp content hashes onto asset references in macos/site/index.html (used by CI deploy)."""
+    text = INDEX_HTML.read_text("utf-8")
+    assets = (
+        "base.css",
+        "theme.js",
+        "themes.js",
+        "quake.js",
+        "demo.mp4",
+        "demo.webp",
+        "splits.webp",
+        "splits-small.webp",
+        "switcher.webp",
+        "switcher-small.webp",
+        "favicon.svg",
+    )
+    for name in assets:
+        h = asset_hash(SITE_DIR / name)
+        if not h:
+            continue
+        pat = re.compile(rf'(?<![A-Za-z0-9_./-]){re.escape(name)}(?:\?v=[0-9a-f]+)?(?=["\')\s])')
+        text = pat.sub(f"{name}?v={h}", text)
+    INDEX_HTML.write_text(text, "utf-8")
 
 
 @dataclass
@@ -344,16 +433,19 @@ def render_markdown(md: str, page: Page) -> tuple[str, list[Heading]]:
         if im:
             alt = im.group(1).strip()
             src = im.group(2).strip()
+            base_dir = page.out_html.parent
+            busted_src = bust_url(src, base_dir)
             srcset_attr = ""
             if src.endswith(".webp"):
                 small_rel = src[:-5] + "-small.webp"
                 small_name = Path(small_rel).name
                 if (SITE_DIR / small_name).is_file():
-                    srcset_attr = f' srcset="{html.escape(small_rel)} 1x, {html.escape(src)} 2x"'
+                    busted_small = bust_url(small_rel, base_dir)
+                    srcset_attr = f' srcset="{html.escape(busted_small)} 1x, {html.escape(busted_src)} 2x"'
             caption_html = f"<figcaption>{html.escape(alt)}</figcaption>" if alt else ""
             out.append(
                 f'<figure class="doc-figure">'
-                f'<img src="{html.escape(src)}"{srcset_attr} alt="{html.escape(alt)}" loading="lazy" decoding="async">'
+                f'<img src="{html.escape(busted_src)}"{srcset_attr} alt="{html.escape(alt)}" loading="lazy" decoding="async">'
                 f"{caption_html}"
                 f"</figure>"
             )
@@ -580,6 +672,12 @@ def render_page_html(page: Page, pages: list[Page], idx: int, version: str, last
     pager_html = render_pager(pages, idx, page)
     site_root = page.site_root
     docs_root = page.docs_root
+    base_dir = page.out_html.parent
+    base_css_href = bust_url(f"{site_root}base.css", base_dir)
+    docs_css_href = bust_url(f"{docs_root}docs.css", base_dir)
+    theme_js_src = bust_url(f"{site_root}theme.js", base_dir)
+    quake_js_src = bust_url(f"{site_root}quake.js", base_dir)
+    docs_js_src = bust_url(f"{docs_root}docs.js", base_dir)
     meta_html = (
         f'<span class="nav-meta" id="nav-meta">Last update: {html.escape(last_update)}</span>\n    '
         if last_update
@@ -622,8 +720,8 @@ try {{
   }}
 }} catch (e) {{}}
 </script>
-<link rel="stylesheet" href="{site_root}base.css">
-<link rel="stylesheet" href="{docs_root}docs.css">
+<link rel="stylesheet" href="{base_css_href}">
+<link rel="stylesheet" href="{docs_css_href}">
 </head>
 <body data-site-root="{site_root}" data-docs-root="{docs_root}">
 
@@ -705,9 +803,9 @@ try {{
   </div>
 </dialog>
 
-<script src="{site_root}theme.js"></script>
-<script src="{site_root}quake.js"></script>
-<script src="{docs_root}docs.js"></script>
+<script src="{theme_js_src}"></script>
+<script src="{quake_js_src}"></script>
+<script src="{docs_js_src}"></script>
 </body>
 </html>
 """
@@ -1360,7 +1458,7 @@ DOCS_JS = r"""(function () {
 
   function loadIndex() {
     if (indexData) return Promise.resolve(indexData);
-    return fetch(root + 'search.json')
+    return fetch(root + 'search.json?v=__SEARCH_V__')
       .then(function (r) { return r.json(); })
       .then(function (data) { indexData = data; return data; })
       .catch(function () { return []; });
@@ -1556,10 +1654,10 @@ def build() -> list[Page]:
         p.html_body, p.headings = render_markdown(p.body_markdown, p)
         p.plain_text = strip_for_search(p.body_markdown)
 
+    _ASSET_HASH_CACHE.clear()
     (OUT_DIR / "docs.css").write_text(DOCS_CSS, "utf-8")
-    (OUT_DIR / "docs.js").write_text(DOCS_JS, "utf-8")
 
-    # Write HTML + raw Markdown alternates
+    # Build search index + llms files first so docs.js and HTML get final content hashes
     search_index = []
     llms_lines = [
         "# Shoe",
@@ -1578,11 +1676,9 @@ def build() -> list[Page]:
     ]
     current_section = None
 
-    for idx, p in enumerate(pages):
-        p.out_html.parent.mkdir(parents=True, exist_ok=True)
-        p.out_html.write_text(render_page_html(p, pages, idx, version, last_update), "utf-8")
-
+    for p in pages:
         md_out = f"# {p.title}\n\n{p.description}\n\n{p.body_markdown.strip()}\n"
+        p.out_md.parent.mkdir(parents=True, exist_ok=True)
         p.out_md.write_text(md_out, "utf-8")
 
         search_index.append(
@@ -1615,7 +1711,14 @@ def build() -> list[Page]:
     llms_text = "\n".join(llms_lines)
     full_md_text = "\n".join(full_md_sections)
 
-    (OUT_DIR / "search.json").write_text(json.dumps(search_index, ensure_ascii=False), "utf-8")
+    search_json_path = OUT_DIR / "search.json"
+    search_json_path.write_text(json.dumps(search_index, ensure_ascii=False), "utf-8")
+    (OUT_DIR / "docs.js").write_text(DOCS_JS.replace("__SEARCH_V__", asset_hash(search_json_path)), "utf-8")
+
+    for idx, p in enumerate(pages):
+        p.out_html.parent.mkdir(parents=True, exist_ok=True)
+        p.out_html.write_text(render_page_html(p, pages, idx, version, last_update), "utf-8")
+
     (OUT_DIR / "llms.txt").write_text(llms_text, "utf-8")
     (OUT_DIR / "llms-full.txt").write_text(full_md_text, "utf-8")
     (SITE_DIR / "llms.txt").write_text(llms_text, "utf-8")
@@ -1735,5 +1838,7 @@ def check(pages: list[Page]) -> None:
 
 if __name__ == "__main__":
     built_pages = build()
+    if "--bust-index" in sys.argv[1:]:
+        bust_index_html()
     if "--check" in sys.argv[1:]:
         check(built_pages)

@@ -107,9 +107,12 @@ deps: ## Install the build tools with Homebrew (meson, ninja, bison)
 	brew install meson ninja bison
 
 .PHONY: site
-site: ## Build docs and serve the website (macos/site) at http://localhost:8000
+site: ## Build docs and serve the website (macos/site) at http://localhost:8000 (no-store)
 	python3 macos/site/build-docs.py
-	python3 -m http.server 8000 --bind 127.0.0.1 --directory macos/site
+	python3 -c 'import functools, http.server as hs; \
+	  class H(hs.SimpleHTTPRequestHandler): \
+	    def end_headers(self): self.send_header("Cache-Control", "no-store"); super().end_headers(); \
+	  hs.ThreadingHTTPServer(("127.0.0.1", 8000), functools.partial(H, directory="macos/site")).serve_forever()'
 
 .PHONY: media
 media: build ## Capture fresh screenshots and demo video (ARGS=splits|switcher|demo)
