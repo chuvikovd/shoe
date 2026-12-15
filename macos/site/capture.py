@@ -16,6 +16,7 @@ tools (xcrun cc), cwebp, and ffmpeg (for demo).
 """
 
 import argparse
+import base64
 import json
 import os
 import shlex
@@ -372,7 +373,7 @@ def capture_splits(shoe: Path, driver: Path, tmp: Path):
 # ---------------------------------------------------------------------------
 
 def capture_switcher(shoe: Path, driver: Path, tmp: Path):
-    print("[switcher] Capturing Fuzzy Terminal Switcher + titlebar status badge...")
+    print("[switcher] Capturing Switch Terminal (Cmd+P) + titlebar status badge...")
     work = tmp / "switcher"
     work.mkdir()
     sess = ShoeSession(shoe, driver, work, persistent=False, titlebar_style="tabs")
@@ -380,9 +381,9 @@ def capture_switcher(shoe: Path, driver: Path, tmp: Path):
         sess.launch()
         p0 = sess.ls()[0]["id"]
 
-        # Tab 1: Helix on macos/switcher.m + split right with Shoe banner
+        # Tab 1: Helix on macos/switcher.m + split right with git log
         if has_cmd("hx"):
-            sess.send_text("exec hx macos/switcher.m +540\r", p0)
+            sess.send_text("printf '\\033]2;macos/switcher.m\\007'; exec hx macos/switcher.m +540\r", p0)
         else:
             sess.send_text("printf '\\033]2;macos/switcher.m\\007\\033[H\\033[2J'; head -n 32 macos/switcher.m\r", p0)
         time.sleep(0.45)
@@ -397,7 +398,7 @@ def capture_switcher(shoe: Path, driver: Path, tmp: Path):
         )
         time.sleep(0.35)
 
-        # Tab 2: background agent waiting for input (OSC 7501 blocked -> amber dot)
+        # Tab 2: background Claude agent waiting for input (OSC 7501 blocked -> amber dot)
         p2 = sess.at("launch", "--type=tab").strip()
         sess.wait_panes(3)
         sess.send_text(
@@ -409,13 +410,24 @@ def capture_switcher(shoe: Path, driver: Path, tmp: Path):
         )
         time.sleep(0.25)
 
-        # Tab 3: background test run with error (OSC 7501 error -> red cross)
+        # Tab 3: background Antigravity agent actively working with progress ring
         p3 = sess.at("launch", "--type=tab").strip()
         sess.wait_panes(4)
         sess.send_text(
+            "printf '\\033]2;agy · release-docs\\007\\033[H\\033[2J"
+            "\\033[1magy\\033[0m \\033[2m~/Work/shoe\\033[0m\\n\\n"
+            "  Building site assets and verifying links (68%)...\\n'\r",
+            p3,
+        )
+        time.sleep(0.25)
+
+        # Tab 4: background test run with error (OSC 7501 error -> red cross)
+        p4 = sess.at("launch", "--type=tab").strip()
+        sess.wait_panes(5)
+        sess.send_text(
             "printf '\\033]2;make sanitize\\007\\033[H\\033[2J"
             "  \\033[31m✕ FAIL\\033[0m test_upload_timeout (exit 1)\\n'\r",
-            p3,
+            p4,
         )
         time.sleep(0.25)
 
@@ -424,12 +436,13 @@ def capture_switcher(shoe: Path, driver: Path, tmp: Path):
         sess.at("focus", f"--id={p1}")
         time.sleep(0.25)
 
-        # Emit OSC 7501 statuses via `shoe @ status` on the two unfocused tabs
+        # Emit OSC 7501 statuses via `shoe @ status` on the three unfocused tabs
         sess.at("status", f"--id={p2}", "blocked", "Approve migration 014_sessions.sql")
-        sess.at("status", f"--id={p3}", "error", "1 test failed")
+        sess.at("status", f"--id={p3}", "working", "--progress=68", "Updating docs and screenshots")
+        sess.at("status", f"--id={p4}", "error", "1 test failed")
         time.sleep(0.35)
 
-        # Open Fuzzy Terminal Switcher (Cmd+P) with waiting & error terminals sorted to top
+        # Open Switch Terminal (Cmd+P) showing icons, split rails, stable shortcuts & live status badges
         sess.cmd("activate")
         sess.cmd("switcher")
         time.sleep(0.35)
@@ -468,7 +481,7 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
     job_script = work / "watch-job.sh"
     job_script.write_text(
         "#!/bin/sh\n"
-        "printf '\\033]2;Shoe\\007\\033[H\\033[2J'\n"
+        "printf '\\033]2;~/Work/shoe\\007\\033[H\\033[2J'\n"
         "printf '\\033[1m  watching build\\033[0m\\n\\n'\n"
         "n=1\n"
         "while [ $n -le 60 ]; do\n"
@@ -493,9 +506,9 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         sess.launch()
         p0 = sess.ls()[0]["id"]
         if has_cmd("hx"):
-            sess.send_text("exec hx macos/splits.c +145\r", p0)
+            sess.send_text("printf '\\033]2;macos/splits.c\\007'; exec hx macos/splits.c +145\r", p0)
         else:
-            sess.send_text("printf '\\033]2;Shoe\\007\\033[H\\033[2J'; nl -ba macos/splits.c | sed -n '138,176p'\r", p0)
+            sess.send_text("printf '\\033]2;macos/splits.c\\007\\033[H\\033[2J'; nl -ba macos/splits.c | sed -n '138,176p'\r", p0)
         time.sleep(0.6)
         sess.cmd("activate")
         time.sleep(0.25)
@@ -606,8 +619,8 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
                 "caption": "Reopen Shoe. Your job never stopped.", "keys": [],
             })
 
-        # ---- Scene 3: Status badge & Fuzzy Terminal Switcher (Cmd+P) ----
-        print("  scene 3/4: status indicator & Fuzzy Terminal Switcher (Cmd+P)")
+        # ---- Scene 3: Status badge & Switch Terminal (Cmd+P) ----
+        print("  scene 3/4: status indicator & Switch Terminal (Cmd+P)")
         existing = {p["id"] for p in sess.ls()}
 
         # Open tab 2: waiting Claude/deploy agent
@@ -623,7 +636,19 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         )
         time.sleep(0.25)
 
-        # Open tab 3: failing test run
+        # Open tab 3: working Antigravity agent
+        t_agy = sess.at("launch", "--type=tab").strip()
+        sess.wait_panes(len(existing) + 1)
+        existing.add(t_agy)
+        sess.send_text(
+            "printf '\\033]2;agy · docs-review\\007\\033[H\\033[2J"
+            "\\033[1magy\\033[0m \\033[2m~/Work/shoe\\033[0m\\n\\n"
+            "  Verifying release notes and docs (72%)...\\n'\r",
+            t_agy,
+        )
+        time.sleep(0.25)
+
+        # Open tab 4: failing test run
         t_err = sess.at("launch", "--type=tab").strip()
         sess.wait_panes(len(existing) + 1)
         existing.add(t_err)
@@ -639,6 +664,7 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         sess.cmd("activate")
         time.sleep(0.25)
         sess.at("status", f"--id={t_deploy}", "blocked", "Approve production deploy")
+        sess.at("status", f"--id={t_agy}", "working", "--progress=72", "Reviewing release docs")
         sess.at("status", f"--id={t_err}", "error", "1 test failed")
         time.sleep(0.35)
 
@@ -817,31 +843,213 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
     print(f"  wrote macos/site/demo.mp4 ({size_mb:.2f} MB)")
 
 
+# ---------------------------------------------------------------------------
+# Scene 4: macos/site/og.jpg (1200x630 Open Graph / social preview card)
+# ---------------------------------------------------------------------------
+
+def capture_og(tmp: Path):
+    print("[og] Rendering 1200x630 Open Graph social preview card...")
+    chrome = None
+    for cand in (
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        shutil.which("google-chrome"),
+        shutil.which("chromium"),
+    ):
+        if cand and Path(cand).is_file():
+            chrome = str(cand)
+            break
+    if not chrome:
+        raise RuntimeError("No Chromium-based browser found to render og.jpg")
+
+    work = tmp / "og"
+    work.mkdir()
+    icon_b64 = base64.b64encode((SITE / "apple-touch-icon.png").read_bytes()).decode()
+    shot_b64 = base64.b64encode((SITE / "switcher.webp").read_bytes()).decode()
+    html_src = f"""<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  html, body {{
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    background: radial-gradient(120% 100% at 15% 15%, #ffffff 0%, #f5f5f7 65%, #ededf0 100%);
+    color: #0a0a0a;
+  }}
+  .card {{
+    position: relative;
+    width: 1200px;
+    height: 630px;
+    padding: 64px 0 46px 68px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }}
+  .left {{
+    width: 454px;
+    z-index: 2;
+  }}
+  .brand {{
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 34px;
+    margin-top: 40px;
+  }}
+  .brand img {{
+    width: 56px;
+    height: 56px;
+    border-radius: 13px;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.14);
+  }}
+  .brand-name {{
+    font-size: 27px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }}
+  .brand-pill {{
+    margin-left: 2px;
+    padding: 4px 11px;
+    border-radius: 999px;
+    background: #e9e9ec;
+    color: #57575c;
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 13px;
+    font-weight: 500;
+  }}
+  h1 {{
+    font-size: 56px;
+    font-weight: 760;
+    line-height: 1.04;
+    letter-spacing: -0.038em;
+    margin-bottom: 20px;
+  }}
+  .sub {{
+    max-width: 432px;
+    font-size: 21px;
+    line-height: 1.42;
+    color: #4f4f55;
+    margin-bottom: 34px;
+    letter-spacing: -0.01em;
+  }}
+  .pills {{
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }}
+  .pill {{
+    padding: 9px 15px;
+    border-radius: 999px;
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+  }}
+  .pill-dark {{
+    background: #0a0a0a;
+    color: #ffffff;
+  }}
+  .pill-light {{
+    background: #ffffff;
+    color: #242428;
+    border: 1px solid #dedee3;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.03);
+  }}
+  .foot {{
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 15px;
+    color: #7c7c84;
+    letter-spacing: 0.01em;
+  }}
+  .shot {{
+    position: absolute;
+    top: 38px;
+    left: 530px;
+    width: 790px;
+    height: auto;
+    z-index: 1;
+    pointer-events: none;
+  }}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="left">
+      <div class="brand">
+        <img src="data:image/png;base64,{icon_b64}" alt="">
+        <span class="brand-name">Shoe</span>
+        <span class="brand-pill">macOS 14+</span>
+      </div>
+      <h1>The persistent<br>terminal for Mac.</h1>
+      <p class="sub">Local &amp; SSH sessions keep running when you quit, sleep, or switch networks.</p>
+      <div class="pills">
+        <span class="pill pill-dark">75 ms startup</span>
+        <span class="pill pill-light">31 MiB idle</span>
+        <span class="pill pill-light">MIT open source</span>
+      </div>
+    </div>
+    <div class="foot">screenisland.com/shoe</div>
+    <img class="shot" src="data:image/webp;base64,{shot_b64}" alt="">
+  </div>
+</body>
+</html>"""
+
+    html_file = work / "og.html"
+    png_file = work / "og.png"
+    out_jpg = SITE / "og.jpg"
+    html_file.write_text(html_src, "utf-8")
+
+    subprocess.run([
+        chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+        "--force-device-scale-factor=2", "--window-size=1200,630",
+        f"--screenshot={png_file}", html_file.as_uri(),
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    subprocess.run([
+        "ffmpeg", "-y", "-v", "error", "-i", str(png_file),
+        "-vf", "scale=1200:630:flags=lanczos", "-q:v", "3", str(out_jpg),
+    ], check=True)
+    size_kb = out_jpg.stat().st_size // 1024
+    print(f"  wrote macos/site/og.jpg ({size_kb} KB)")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Capture Shoe screenshots and demo video.")
     parser.add_argument(
         "targets",
         nargs="*",
         default=["all"],
-        choices=["all", "splits", "switcher", "demo"],
+        choices=["all", "splits", "switcher", "demo", "og"],
         help="Which media assets to regenerate (default: all).",
     )
     parser.add_argument("--bin", dest="shoe_bin", help="Path to shoe binary.")
     args = parser.parse_args()
 
-    targets = ["splits", "switcher", "demo"] if "all" in args.targets else args.targets
-    shoe = find_shoe(args.shoe_bin)
-    print(f"Using Shoe binary: {shoe}")
+    targets = ["splits", "switcher", "demo", "og"] if "all" in args.targets else args.targets
+    need_shoe = any(t in ("splits", "switcher", "demo") for t in targets)
+    shoe = find_shoe(args.shoe_bin) if need_shoe else None
+    if shoe is not None:
+        print(f"Using Shoe binary: {shoe}")
 
     with tempfile.TemporaryDirectory(prefix="shoe-capture-") as td:
         tmp = Path(td)
-        driver, composer = compile_tools(tmp)
+        driver = composer = None
+        if need_shoe:
+            driver, composer = compile_tools(tmp)
         if "splits" in targets:
             capture_splits(shoe, driver, tmp)
         if "switcher" in targets:
             capture_switcher(shoe, driver, tmp)
         if "demo" in targets:
             capture_demo(shoe, driver, composer, tmp)
+        if "og" in targets:
+            capture_og(tmp)
 
 
 if __name__ == "__main__":

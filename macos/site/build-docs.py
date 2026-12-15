@@ -100,6 +100,13 @@ def bust_index_html() -> None:
             continue
         pat = re.compile(rf'(?<![A-Za-z0-9_./-]){re.escape(name)}(?:\?v=[0-9a-f]+)?(?=["\')\s])')
         text = pat.sub(f"{name}?v={h}", text)
+    og_h = asset_hash(SITE_DIR / "og.jpg")
+    if og_h:
+        text = re.sub(
+            rf"{re.escape(SITE_CANONICAL)}/og\.jpg(?:\?v=[0-9a-f]+)?",
+            f"{SITE_CANONICAL}/og.jpg?v={og_h}",
+            text,
+        )
     INDEX_HTML.write_text(text, "utf-8")
 
 
@@ -872,6 +879,8 @@ def render_page_html(page: Page, pages: list[Page], idx: int, version: str, last
     theme_js_src = bust_url(f"{site_root}theme.js", base_dir)
     quake_js_src = bust_url(f"{site_root}quake.js", base_dir)
     docs_js_src = bust_url(f"{docs_root}docs.js", base_dir)
+    og_h = asset_hash(SITE_DIR / "og.jpg")
+    og_image_url = f"{SITE_CANONICAL}/og.jpg?v={og_h}" if og_h else f"{SITE_CANONICAL}/og.jpg"
     meta_html = (
         f'<span class="nav-meta" id="nav-meta">Last update: {html.escape(last_update)}</span>\n    '
         if last_update
@@ -906,7 +915,7 @@ def render_page_html(page: Page, pages: list[Page], idx: int, version: str, last
 <meta property="og:title" content="{html.escape(title_full, quote=True)}">
 <meta property="og:description" content="{html.escape(page.description, quote=True)}">
 <meta property="og:url" content="{html.escape(page.canonical_url, quote=True)}">
-<meta property="og:image" content="https://screenisland.com/shoe/og.jpg">
+<meta property="og:image" content="{og_image_url}">
 <meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -914,7 +923,7 @@ def render_page_html(page: Page, pages: list[Page], idx: int, version: str, last
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{html.escape(title_full, quote=True)}">
 <meta name="twitter:description" content="{html.escape(page.description, quote=True)}">
-<meta name="twitter:image" content="https://screenisland.com/shoe/og.jpg">
+<meta name="twitter:image" content="{og_image_url}">
 <meta name="twitter:image:alt" content="Shoe: The persistent terminal for Mac. Local and SSH sessions keep running when you quit, sleep, or switch networks.">
 <meta name="theme-color" content="#ffffff">
 <script>

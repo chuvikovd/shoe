@@ -1,5 +1,6 @@
 #import "picker.h"
 #import "app.h"
+#import "split-view.h"
 
 #import <Carbon/Carbon.h>
 
@@ -490,6 +491,15 @@ static __weak FootPicker *active_picker;
     FootPicker *other = active_picker;
     if (other != nil && other != self && other.open)
         [other close];
+
+    if (window == nil) {
+        for (NSWindow *w in NSApp.orderedWindows) {
+            if (w.isVisible && [w.contentView isKindOfClass:[FootSplitView class]]) {
+                window = w.tabGroup.selectedWindow != nil ? w.tabGroup.selectedWindow : w;
+                break;
+            }
+        }
+    }
 
     [self createPanel];
     if (self.sourceCloseObserver != nil) {

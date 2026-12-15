@@ -448,8 +448,16 @@ run_cmd(NSString *line)
 
     if ([line isEqualToString:@"panelClose"]) {
         NSWindow *panel = visible_floating_panel();
-        if (panel != nil)
-            [panel orderOut:nil];
+        if (panel != nil) {
+            NSTextField *field = panel_field(panel);
+            if (field != nil && field.delegate != nil) {
+                [field.delegate control:field
+                               textView:(NSTextView *)field.currentEditor
+                    doCommandBySelector:@selector(cancelOperation:)];
+            } else {
+                [panel orderOut:nil];
+            }
+        }
         [win makeKeyAndOrderFront:nil];
         mark_done();
         return;
