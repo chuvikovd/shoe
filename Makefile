@@ -116,8 +116,9 @@ site: ## Build docs and serve the website (macos/site) at http://localhost:8000 
 	python3 -c $$'import functools, http.server as hs\nclass H(hs.SimpleHTTPRequestHandler):\n  def end_headers(self):\n    self.send_header("Cache-Control", "no-store")\n    super().end_headers()\nprint("Serving http://localhost:8000 (Cache-Control: no-store)", flush=True)\nhs.ThreadingHTTPServer(("127.0.0.1", 8000), functools.partial(H, directory="macos/site")).serve_forever()'
 
 .PHONY: media
-media: build ## Capture fresh screenshots and demo video (ARGS=splits|switcher|demo)
-	python3 macos/site/capture.py $(ARGS)
+media: build ## Regenerate all screenshots, demo video, OG card, and site assets (ARGS=splits|switcher|demo|og)
+	python3 macos/site/capture.py --bin $(DEBUG_DIR)/macos/shoe $(ARGS)
+	python3 macos/site/build-docs.py --check
 
 .PHONY: help
 help: ## List the commands

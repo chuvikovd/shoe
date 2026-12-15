@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Reproducibly captures Shoe's website and README screenshots and demo video.
+"""Reproducibly captures Shoe's website and README screenshots, demo video, and OG card.
 
-    macos/site/capture.py              # splits, switcher, demo
-    macos/site/capture.py splits       # .github/splits.png + splits*.webp
+    macos/site/capture.py              # splits, switcher, demo, og (everything)
+    macos/site/capture.py splits       # .github/splits.png + themes/icons/splits*.webp
     macos/site/capture.py switcher     # macos/site/switcher*.webp
     macos/site/capture.py demo         # macos/site/demo.mp4 + demo.webp
+    macos/site/capture.py og           # macos/site/og.jpg (1200x630 social preview)
 
 Runs an isolated Shoe instance (with its own shoed and control socket) driven
 by macos/site/capture-driver.m. Captures true 2x Retina frames directly from
 Shoe's own NSWindow and floating panels without requiring macOS Screen
 Recording permission or touching your running Shoe windows.
 
-Requirements: a built Shoe (make build or make release), Xcode command-line
-tools (xcrun cc), cwebp, and ffmpeg (for demo).
+Requirements: a built Shoe (make build), Xcode command-line tools (xcrun cc),
+rsvg-convert, cwebp, ffmpeg (for demo/og), and Chrome/Chromium (for og).
 """
 
 import argparse
@@ -61,8 +62,8 @@ def find_shoe(explicit=None):
         raise SystemExit(f"shoe binary not found: {p}")
 
     candidates = [
-        ROOT / "build-release/macos/Shoe.app/Contents/MacOS/shoe",
         ROOT / "build/macos/shoe",
+        ROOT / "build-release/macos/Shoe.app/Contents/MacOS/shoe",
     ]
     for c in candidates:
         if c.is_file():
