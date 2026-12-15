@@ -1,0 +1,58 @@
+[
+  {
+    "tag_name": "v1.0.7",
+    "name": "Shoe 1.0.7",
+    "published_at": "2026-12-15T22:13:54Z",
+    "html_url": "https://github.com/gobijan/shoe/releases/tag/v1.0.7",
+    "body": "* Switch Terminal (`Cmd+P`) now keeps a stable window, tab, and split order so `Cmd+1` through `Cmd+9` and `Cmd+0` always jump to the same terminals. Your current terminal stays in place and starts selected, with subtle rails, window dividers, and scope icons showing whether a jump switches a split, tab, or window.\n* Switch Terminal now shows program and AI agent icons (including Claude, Antigravity, Gemini, Codex, editors, Git, Docker, Kubernetes, monitors, and build tools) with status badges in the corner so you can scan active terminals at a glance.\n* Command Palette (`Shift+Cmd+P`) and Switch Terminal (`Cmd+P`) now share the same floating picker, open immediately on first use without a startup pause, and collapse cleanly when no results match.\n* Fixed: standard macOS text editing shortcuts (`Cmd+A`, `Cmd+X`/`C`/`V`, `Cmd+Z`, `Option+Left`/`Right`, `Cmd+Delete`) now work directly in the Command Palette and Switch Terminal search fields."
+  },
+  {
+    "tag_name": "v1.0.6",
+    "name": "Shoe 1.0.6",
+    "published_at": "2026-12-13T17:43:20Z",
+    "html_url": "https://github.com/gobijan/shoe/releases/tag/v1.0.6",
+    "body": "* Fixed: clicking the Switch Terminal button in the titlebar while the switcher is open now closes it cleanly on the first click instead of reopening it."
+  },
+  {
+    "tag_name": "v1.0.5",
+    "name": "Shoe 1.0.5",
+    "published_at": "2026-12-13T16:30:09Z",
+    "html_url": "https://github.com/gobijan/shoe/releases/tag/v1.0.5",
+    "body": "* Improved VoiceOver support across Shoe: terminal panes now expose your active text selection and live program status (waiting, working, done, or error) alongside the pane title.\n* Command Palette (Shift+Cmd+P) and Switch Terminal (Cmd+P) now speak the highlighted item and match count to VoiceOver as you open, filter, or step through results.\n* Tab status badges and the Switch Terminal titlebar button now read out in plain language (such as \"Waiting for input\" or \"Working 50%\") instead of raw Unicode symbols.\n* Updated the Shoe website and documentation with a new Accessibility guide, keyboard focus improvements, and a refreshed demo video."
+  },
+  {
+    "tag_name": "v1.0.4",
+    "name": "Shoe 1.0.4",
+    "published_at": "2026-12-13T13:03:13Z",
+    "html_url": "https://github.com/gobijan/shoe/releases/tag/v1.0.4",
+    "body": "* Switch Terminal (Cmd+P): fuzzy-search and jump to any open window, tab, split, SSH remote session, or the Quake terminal by title, folder, host, program, or status. Waiting terminals appear at the top, Cmd+P followed by Return bounces back to your previous pane, and Cmd+1 through Cmd+9 jump directly to any row.\n* Added a quiet Switch Terminal button in the window titlebar that shows a subtle corner badge dot whenever an unfocused terminal is blocked, finished, or failed.\n* Updated the Shoe website and documentation (including keyboard navigation inside the site's Quake terminal)."
+  },
+  {
+    "tag_name": "v1.0.3",
+    "name": "Shoe 1.0.3",
+    "published_at": "2026-12-13T08:25:37Z",
+    "html_url": "https://github.com/gobijan/shoe/releases/tag/v1.0.3",
+    "body": "* Program Resume (OSC 7577): programs that support OSC 7577 now resume automatically inside your restored shell after a reboot or update, using per-session authentication tokens and your shell integration (zsh, bash, or fish).\n* Added a \"Program Resume (New Windows)\" toggle under Shoe > Settings (`macos-program-resume` in `shoe.ini`, enabled by default).\n* Updated the Shoe documentation and Open Graph / Twitter metadata on the website."
+  },
+  {
+    "tag_name": "v1.0.2",
+    "name": "Shoe 1.0.2",
+    "published_at": "2026-12-12T19:41:16Z",
+    "html_url": "https://github.com/gobijan/shoe/releases/tag/v1.0.2",
+    "body": "* Added a Help menu in the menu bar with macOS's built-in menu search and direct links to the new online documentation, documentation search, configuration reference, shortcuts, and CLI guide."
+  },
+  {
+    "tag_name": "v1.0.1",
+    "name": "Shoe 1.0.1",
+    "published_at": "2026-12-08T14:10:30Z",
+    "html_url": "https://github.com/gobijan/shoe/releases/tag/v1.0.1",
+    "body": "* New windows now show Shoe as the default window title instead of `foot`.\n* Clicking the Dock icon now always opens a new window when no regular window is open, even while the Quake terminal is running in the background.\n* Right-clicking the Dock icon and choosing New Window now brings the new window to the front and focuses it.\n* Merged upstream foot fixes, including a crash fix for kitty notification queries with very long IDs."
+  },
+  {
+    "tag_name": "v1.0.0",
+    "name": "Shoe 1.0.0",
+    "published_at": "2026-12-07T15:40:52Z",
+    "html_url": "https://github.com/gobijan/shoe/releases/tag/v1.0.0",
+    "body": "* macos/smoke-test.py: expect shoe-scrollback- pager temp filename\n* macos/publish.sh: prefix release tags with v to avoid upstream foot tag collisions\n* macos: replace remaining user-facing foot references with Shoe\n* macos: bump Shoe version to 1.0.0\n* site: polish mobile layout, dark demo canvas, hover CTA and nav meta\n* site: showcase new Shoe demo video in hero and remove old foot film\n* site: serve 130 KB JPEG OG image for WhatsApp preview compatibility\n* docs & site: remove all em dashes\n* site & docs: true 2x HiDPI full-brightness screenshot and new OG social card\n* docs & site: put Shoe front and center with fresh Shoe screenshot"
+  }
+]

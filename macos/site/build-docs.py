@@ -2,24 +2,32 @@
 """
 Static documentation generator for the Shoe website (macos/site/docs/).
 
-Reads Markdown files from macos/site/docs-src/ and generates:
+Reads Markdown files from macos/site/docs-src/ and release notes from
+macos/site/releases.json (or live from GitHub Releases with --fetch-releases),
+and generates:
   - macos/site/docs/index.html and macos/site/docs/<slug>/index.html
   - macos/site/docs/index.md and macos/site/docs/<slug>.md (raw Markdown alternates)
   - macos/site/docs/docs.css and macos/site/docs/docs.js
   - macos/site/docs/search.json (client-side search index)
-  - macos/site/docs/llms.txt (LLM-friendly documentation index)
+  - macos/site/docs/llms.txt and llms-full.txt (LLM-friendly documentation indexes)
+  - macos/site/changelog.xml (Atom 1.0 feed for releases)
 
 Zero external dependencies (Python 3 standard library only).
 """
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import hashlib
 import html
 import json
+import os
 import re
 import shutil
 import sys
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,8 +37,12 @@ SRC_DIR = SITE_DIR / "docs-src"
 OUT_DIR = SITE_DIR / "docs"
 MESON_FILE = SITE_DIR.parent / "meson.build"
 INDEX_HTML = SITE_DIR / "index.html"
+RELEASES_JSON = SITE_DIR / "releases.json"
+CHANGELOG_XML = SITE_DIR / "changelog.xml"
 
-CANONICAL_BASE = "https://screenisland.com/shoe/docs"
+SITE_CANONICAL = "https://screenisland.com/shoe"
+CANONICAL_BASE = f"{SITE_CANONICAL}/docs"
+RELEASES_API = "https://api.github.com/repos/gobijan/shoe/releases?per_page=100"
 
 SECTION_ORDER = [
     "Start",
@@ -98,53 +110,9 @@ class Heading:
     slug: str
 
 
-_ASSET_HASH_CACHE: dict[Path, str] = {}
-
-
-def asset_hash(path: Path) -> str:
-    resolved = path.resolve()
-    if resolved not in _ASSET_HASH_CACHE:
-        if not resolved.is_file():
-            return ""
-        _ASSET_HASH_CACHE[resolved] = hashlib.sha256(resolved.read_bytes()).hexdigest()[:8]
-    return _ASSET_HASH_CACHE[resolved]
-
-
-def bust_url(url: str, base_dir: Path) -> str:
-    """Append ?v=<8-char sha256> to a relative local asset URL when the file exists."""
-    clean = url.split("?", 1)[0]
-    h = asset_hash(base_dir / clean)
-    return f"{clean}?v={h}" if h else url
-
-
-def bust_index_html() -> None:
-    """Stamp content hashes onto asset references in macos/site/index.html (used by CI deploy)."""
-    text = INDEX_HTML.read_text("utf-8")
-    assets = (
-        "base.css",
-        "theme.js",
-        "themes.js",
-        "quake.js",
-        "demo.mp4",
-        "demo.webp",
-        "splits.webp",
-        "splits-small.webp",
-        "switcher.webp",
-        "switcher-small.webp",
-        "favicon.svg",
-    )
-    for name in assets:
-        h = asset_hash(SITE_DIR / name)
-        if not h:
-            continue
-        pat = re.compile(rf'(?<![A-Za-z0-9_./-]){re.escape(name)}(?:\?v=[0-9a-f]+)?(?=["\')\s])')
-        text = pat.sub(f"{name}?v={h}", text)
-    INDEX_HTML.write_text(text, "utf-8")
-
-
 @dataclass
 class Page:
-    src_path: Path
+    src_path: Path | None
     slug: str  # "" for index.md, otherwise e.g. "sessions"
     title: str
     description: str
@@ -155,6 +123,8 @@ class Page:
     html_body: str = ""
     headings: list[Heading] = field(default_factory=list)
     plain_text: str = ""
+    edit_url: str = ""
+    edit_label: str = "Edit"
 
     @property
     def is_index(self) -> bool:
@@ -203,6 +173,228 @@ def read_last_update() -> str:
         if m:
             return m.group(1).strip()
     return ""
+
+
+def parse_semver_tag(tag: str) -> tuple[int, int, int] | None:
+    m = re.match(r"^v(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.]+)?$", tag.strip())
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def normalize_releases(raw: list[dict]) -> list[dict]:
+    items: list[dict] = []
+    seen: set[str] = set()
+    for rel in raw:
+        if not isinstance(rel, dict):
+            continue
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        tag = str(rel.get("tag_name") or "").strip()
+        if not tag or tag in seen or parse_semver_tag(tag) is None:
+            continue
+        seen.add(tag)
+        items.append(
+            {
+                "tag_name": tag,
+                "name": str(rel.get("name") or f"Shoe {tag.lstrip('v')}").strip(),
+                "published_at": str(rel.get("published_at") or "").strip(),
+                "html_url": str(
+                    rel.get("html_url") or f"https://github.com/gobijan/shoe/releases/tag/{tag}"
+                ).strip(),
+                "body": str(rel.get("body") or "").replace("\r\n", "\n").strip(),
+            }
+        )
+    items.sort(
+        key=lambda r: (parse_semver_tag(r["tag_name"]) or (0, 0, 0), r["published_at"]),
+        reverse=True,
+    )
+    return items
+
+
+def fetch_releases_from_github() -> list[dict]:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "shoe-docs-builder",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    url: str | None = RELEASES_API
+    collected: list[dict] = []
+    while url:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            chunk = json.loads(resp.read().decode("utf-8"))
+            if isinstance(chunk, list):
+                collected.extend(chunk)
+            link_hdr = resp.headers.get("Link") or ""
+            m = re.search(r'<([^>]+)>;\s*rel="next"', link_hdr)
+            url = m.group(1) if m else None
+    return normalize_releases(collected)
+
+
+def load_releases(fetch: bool = False, update_cache: bool = False) -> list[dict]:
+    if fetch or update_cache:
+        try:
+            releases = fetch_releases_from_github()
+            if releases:
+                if update_cache:
+                    RELEASES_JSON.write_text(
+                        json.dumps(releases, indent=2, ensure_ascii=False) + "\n", "utf-8"
+                    )
+                return releases
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            if update_cache:
+                sys.exit(f"error: failed to fetch GitHub releases: {exc}")
+            print(f"warning: could not fetch GitHub releases ({exc}); using releases.json fallback", file=sys.stderr)
+
+    if RELEASES_JSON.exists():
+        return normalize_releases(json.loads(RELEASES_JSON.read_text("utf-8")))
+    return []
+
+
+def format_release_date(iso_str: str) -> tuple[str, str]:
+    """Return (human display date e.g. 'Dec 15, 2026', YYYY-MM-DD)."""
+    if not iso_str:
+        return ("", "")
+    try:
+        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00")).astimezone(timezone.utc)
+        return (f"{dt.strftime('%b')} {dt.day}, {dt.year}", dt.strftime("%Y-%m-%d"))
+    except ValueError:
+        return (iso_str[:10], iso_str[:10])
+
+
+def build_changelog_page(releases: list[dict]) -> tuple[Page, list[tuple[dict, str]]]:
+    """Build the Changelog Page (with custom editorial HTML + clean Markdown) and rendered HTML bodies."""
+    md_sections: list[str] = [
+        "Updates arrive automatically via **Shoe › Check for Updates…** or `brew upgrade --cask shoe`. "
+        f"Subscribe via the [Atom feed]({SITE_CANONICAL}/changelog.xml) or browse all builds on "
+        "[GitHub Releases](https://github.com/gobijan/shoe/releases).",
+        "",
+    ]
+
+    page = Page(
+        src_path=None,
+        slug="changelog",
+        title="Changelog",
+        description="Release history for Shoe, pulled directly from GitHub Releases.",
+        section="Start",
+        order=3,
+        raw_markdown="",
+        body_markdown="",
+        edit_url="https://github.com/gobijan/shoe/releases",
+        edit_label="GitHub Releases",
+    )
+
+    html_parts: list[str] = [
+        '<div class="changelog-bar">'
+        '<span>Updates via <strong>Shoe › Check for Updates…</strong> or <code>brew upgrade --cask shoe</code></span>'
+        '<span class="changelog-bar-links">'
+        '<a href="../../changelog.xml">Atom feed</a>'
+        '<span aria-hidden="true">·</span>'
+        '<a href="https://github.com/gobijan/shoe/releases" target="_blank" rel="noopener">GitHub</a>'
+        "</span>"
+        "</div>"
+    ]
+    headings: list[Heading] = []
+    seen_slugs: dict[str, int] = {}
+    rendered_entries: list[tuple[dict, str]] = []
+
+    if not releases:
+        html_parts.append(
+            '<p>See all releases on <a href="https://github.com/gobijan/shoe/releases" '
+            'target="_blank" rel="noopener">GitHub Releases</a>.</p>'
+        )
+
+    for idx, rel in enumerate(releases):
+        tag = rel["tag_name"]
+        slug = slugify(tag, seen_slugs)
+        display_date, short_date = format_release_date(rel["published_at"])
+        body_md = rel["body"] or f"Release {tag}."
+        body_html, _ = render_markdown(body_md, page)
+        rendered_entries.append((rel, body_html))
+
+        headings.append(Heading(level=2, text=tag, slug=slug))
+        badge_html = '<span class="release-badge">Latest</span>' if idx == 0 else ""
+        date_html = (
+            f'<time datetime="{html.escape(rel["published_at"], quote=True)}">{html.escape(display_date)}</time>'
+            f'<span aria-hidden="true">·</span>'
+            if display_date
+            else ""
+        )
+        html_parts.append(
+            f'<section class="release" aria-labelledby="{slug}">'
+            f'<div class="release-head">'
+            f'<div class="release-title">'
+            f'<h2 id="{slug}">{html.escape(tag)}'
+            f'<a class="anchor" href="#{slug}" aria-label="Link to {html.escape(tag, quote=True)}">#</a></h2>'
+            f"{badge_html}"
+            f"</div>"
+            f'<div class="release-meta">'
+            f"{date_html}"
+            f'<a href="{html.escape(rel["html_url"], quote=True)}" target="_blank" rel="noopener">GitHub</a>'
+            f"</div>"
+            f"</div>"
+            f'<div class="release-body">{body_html}</div>'
+            f"</section>"
+        )
+
+        date_suffix = f" ({short_date})" if short_date else ""
+        md_sections.append(f"## {tag}{date_suffix}")
+        md_sections.append("")
+        md_sections.append(body_md)
+        md_sections.append("")
+        md_sections.append(f"[View {tag} on GitHub]({rel['html_url']})")
+        md_sections.append("")
+
+    page.body_markdown = "\n".join(md_sections).strip() + "\n"
+    page.raw_markdown = page.body_markdown
+    page.html_body = "\n".join(html_parts)
+    page.headings = headings
+    page.plain_text = strip_for_search(page.body_markdown)
+    return page, rendered_entries
+
+
+def render_atom_feed(rendered_entries: list[tuple[dict, str]]) -> str:
+    updated = (
+        rendered_entries[0][0]["published_at"]
+        if rendered_entries and rendered_entries[0][0]["published_at"]
+        else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+    entry_xml: list[str] = []
+    seen_slugs: dict[str, int] = {}
+    for rel, body_html in rendered_entries:
+        tag = rel["tag_name"]
+        slug = slugify(tag, seen_slugs)
+        pub = rel["published_at"] or updated
+        page_url = f"{CANONICAL_BASE}/changelog/#{slug}"
+        entry_xml.append(
+            "  <entry>\n"
+            f"    <title>{html.escape(rel['name'])}</title>\n"
+            f'    <link rel="alternate" type="text/html" href="{html.escape(page_url, quote=True)}"/>\n'
+            f'    <link rel="related" type="text/html" href="{html.escape(rel["html_url"], quote=True)}"/>\n'
+            f"    <id>{html.escape(rel['html_url'])}</id>\n"
+            f"    <updated>{html.escape(pub)}</updated>\n"
+            f'    <content type="html">{html.escape(body_html)}</content>\n'
+            "  </entry>"
+        )
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<feed xmlns="http://www.w3.org/2005/Atom">\n'
+        "  <title>Shoe Changelog</title>\n"
+        "  <subtitle>Release notes for Shoe, the persistent terminal for Mac.</subtitle>\n"
+        f'  <link rel="self" type="application/atom+xml" href="{SITE_CANONICAL}/changelog.xml"/>\n'
+        f'  <link rel="alternate" type="text/html" href="{CANONICAL_BASE}/changelog/"/>\n'
+        f"  <id>{SITE_CANONICAL}/changelog.xml</id>\n"
+        f"  <updated>{html.escape(updated)}</updated>\n"
+        "  <author><name>Bijan Rahnema</name></author>\n"
+        + "\n".join(entry_xml)
+        + ("\n" if entry_xml else "")
+        + "</feed>\n"
+    )
 
 
 def slugify(text: str, seen: dict[str, int]) -> str:
@@ -685,6 +877,17 @@ def render_page_html(page: Page, pages: list[Page], idx: int, version: str, last
         if last_update
         else ""
     )
+    is_changelog = page.slug == "changelog"
+    docs_nav_cls = "nav-link" if is_changelog else "nav-link is-active"
+    docs_nav_cur = "" if is_changelog else ' aria-current="page"'
+    chg_nav_cls = "nav-link nav-hide-sm is-active" if is_changelog else "nav-link nav-hide-sm"
+    chg_nav_cur = ' aria-current="page"' if is_changelog else ""
+    edit_href = page.edit_url or (
+        f"https://github.com/gobijan/shoe/blob/main/macos/site/docs-src/{page.src_path.name}"
+        if page.src_path is not None
+        else "https://github.com/gobijan/shoe"
+    )
+    edit_label = page.edit_label or "Edit"
 
     return f"""<!doctype html>
 <html lang="en">
@@ -695,6 +898,7 @@ def render_page_html(page: Page, pages: list[Page], idx: int, version: str, last
 <meta name="description" content="{html.escape(page.description, quote=True)}">
 <link rel="canonical" href="{html.escape(page.canonical_url, quote=True)}">
 <link rel="alternate" type="text/markdown" href="{html.escape(page.md_href, quote=True)}">
+<link rel="alternate" type="application/atom+xml" title="Shoe Changelog" href="{site_root}changelog.xml">
 <link rel="icon" href="{site_root}favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="{site_root}apple-touch-icon.png">
 <meta property="og:type" content="website">
@@ -741,7 +945,8 @@ try {{
   </div>
   <div class="nav-right">
     {meta_html}<a class="nav-link" href="{site_root}" tabindex="0">Home</a>
-    <a class="nav-link is-active" href="{docs_root or './'}" aria-current="page" tabindex="0">Docs</a>
+    <a class="{docs_nav_cls}" href="{docs_root or './'}"{docs_nav_cur} tabindex="0">Docs</a>
+    <a class="{chg_nav_cls}" href="{docs_root}changelog/"{chg_nav_cur} tabindex="0">Changelog</a>
     <a class="nav-link" href="https://github.com/gobijan/shoe" target="_blank" rel="noopener" tabindex="0">GitHub</a>
     <button class="mode-btn" type="button" id="mode-toggle" aria-label="Theme: System (auto)" title="Theme: System (auto)">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg>
@@ -786,7 +991,7 @@ try {{
         <div class="foot-links">
           <a href="{html.escape(page.md_href, quote=True)}">Markdown</a>
           <span aria-hidden="true">·</span>
-          <a href="https://github.com/gobijan/shoe/blob/main/macos/site/docs-src/{html.escape(page.src_path.name, quote=True)}" target="_blank" rel="noopener">Edit</a>
+          <a href="{html.escape(edit_href, quote=True)}" target="_blank" rel="noopener">{html.escape(edit_label)}</a>
           <span aria-hidden="true">·</span>
           <a href="{docs_root}llms.txt">llms.txt</a>
         </div>
@@ -1230,6 +1435,82 @@ body { font-size: 15px; line-height: 1.68; }
   .prose .doc-figure figcaption { padding: 0; }
 }
 .callout-body p { font-size: 14px; color: var(--ink-2); }
+
+/* ---------- CHANGELOG ---------- */
+.changelog-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-bottom: 20px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+  color: var(--ink-3);
+}
+.changelog-bar strong { color: var(--ink-2); font-weight: 550; }
+.changelog-bar code { white-space: nowrap; }
+.changelog-bar-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.release + .release {
+  margin-top: 32px;
+  padding-top: 28px;
+  border-top: 1px solid var(--line);
+}
+.release-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin-bottom: 12px;
+}
+.release-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.prose .release-head h2 {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.release-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink-2);
+}
+.release-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+.prose .release-meta a {
+  color: var(--ink-3);
+  text-decoration: none;
+  transition: color 0.12s ease;
+}
+.prose .release-meta a:hover { color: var(--ink); }
+.release-body > :first-child { margin-top: 0; }
+.release-body > :last-child { margin-bottom: 0; }
 
 /* Minimal Pagination */
 .pager {
@@ -1675,7 +1956,7 @@ DOCS_JS = r"""(function () {
 """
 
 
-def build() -> list[Page]:
+def build(fetch_releases: bool = False, update_releases: bool = False) -> list[Page]:
     if not SRC_DIR.is_dir():
         sys.exit(f"error: {SRC_DIR} does not exist")
 
@@ -1705,6 +1986,10 @@ def build() -> list[Page]:
             )
         )
 
+    releases = load_releases(fetch=fetch_releases, update_cache=update_releases)
+    changelog_page, rendered_releases = build_changelog_page(releases)
+    pages.append(changelog_page)
+
     sec_rank = {name: idx for idx, name in enumerate(SECTION_ORDER)}
     pages.sort(key=lambda p: (sec_rank.get(p.section, 99), p.order, p.title))
 
@@ -1713,11 +1998,13 @@ def build() -> list[Page]:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     for p in pages:
-        p.html_body, p.headings = render_markdown(p.body_markdown, p)
-        p.plain_text = strip_for_search(p.body_markdown)
+        if not p.html_body:
+            p.html_body, p.headings = render_markdown(p.body_markdown, p)
+            p.plain_text = strip_for_search(p.body_markdown)
 
     _ASSET_HASH_CACHE.clear()
     (OUT_DIR / "docs.css").write_text(DOCS_CSS, "utf-8")
+    CHANGELOG_XML.write_text(render_atom_feed(rendered_releases), "utf-8")
 
     # Build search index + llms files first so docs.js and HTML get final content hashes
     search_index = []
@@ -1880,10 +2167,24 @@ def check(pages: list[Page]) -> None:
                 if frag not in ids_by_file[target]:
                     errors.append(f"{f.relative_to(REPO_ROOT)}: missing anchor #{frag} in {target.relative_to(REPO_ROOT)}")
 
-    # 5. Required LLM & search outputs + zero em-dashes in docs sources
-    for req in [OUT_DIR / "llms.txt", OUT_DIR / "llms-full.txt", SITE_DIR / "llms.txt", SITE_DIR / "llms-full.txt", OUT_DIR / "search.json"]:
+    # 5. Required LLM, feed & search outputs + zero em-dashes in docs sources
+    for req in [
+        OUT_DIR / "llms.txt",
+        OUT_DIR / "llms-full.txt",
+        SITE_DIR / "llms.txt",
+        SITE_DIR / "llms-full.txt",
+        OUT_DIR / "search.json",
+        OUT_DIR / "changelog" / "index.html",
+        CHANGELOG_XML,
+    ]:
         if not req.exists() or req.stat().st_size == 0:
             errors.append(f"missing or empty generated file: {req.relative_to(REPO_ROOT)}")
+
+    if CHANGELOG_XML.exists():
+        try:
+            ET.fromstring(CHANGELOG_XML.read_text("utf-8"))
+        except ET.ParseError as exc:
+            errors.append(f"invalid XML in {CHANGELOG_XML.relative_to(REPO_ROOT)}: {exc}")
 
     for md in sorted(SRC_DIR.glob("*.md")):
         if "\u2014" in md.read_text("utf-8"):
@@ -1899,8 +2200,12 @@ def check(pages: list[Page]) -> None:
 
 
 if __name__ == "__main__":
-    built_pages = build()
-    if "--bust-index" in sys.argv[1:]:
+    cli_args = set(sys.argv[1:])
+    built_pages = build(
+        fetch_releases="--fetch-releases" in cli_args,
+        update_releases="--update-releases" in cli_args,
+    )
+    if "--bust-index" in cli_args:
         bust_index_html()
-    if "--check" in sys.argv[1:]:
+    if "--check" in cli_args:
         check(built_pages)

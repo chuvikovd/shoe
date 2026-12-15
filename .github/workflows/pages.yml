@@ -46,13 +46,15 @@ jobs:
             sed -i -E "s|Shoe [0-9]+\.[0-9]+\.[0-9]+|Shoe $v|g" macos/site/index.html macos/site/quake.js
           fi
 
-      # Build and verify static docs (inheriting the updated date & version),
-      # stamp content-hash cache-busting query strings onto index.html, and
-      # strip source/generator files before publishing
-      - run: |
-          python3 macos/site/build-docs.py --bust-index --check
+      # Build and verify static docs (pulling latest GitHub Releases into the
+      # Changelog page & Atom feed), stamp content-hash cache-busting query
+      # strings onto index.html, and strip source/generator files before publishing
+      - env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 macos/site/build-docs.py --fetch-releases --bust-index --check
           rm -rf macos/site/make-assets.py macos/site/build-docs.py macos/site/docs-src macos/site/.gitignore \
-            macos/site/capture.py macos/site/capture-driver.m macos/site/capture-compose.m macos/site/demo-bg.jpg
+            macos/site/releases.json macos/site/capture.py macos/site/capture-driver.m macos/site/capture-compose.m macos/site/demo-bg.jpg
 
       - uses: actions/upload-pages-artifact@v3
         with:

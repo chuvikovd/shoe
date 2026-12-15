@@ -25,6 +25,7 @@
   var places = {
     home: { url: siteRoot || './', label: 'home', desc: 'Landing page' },
     docs: { url: siteRoot + 'docs/', label: 'docs', desc: 'Documentation overview' },
+    changelog: { url: siteRoot + 'docs/changelog/', label: 'changelog', desc: 'Release history & notes' },
     github: { url: 'https://github.com/gobijan/shoe', label: 'github', desc: 'Source repository', external: true },
     releases: { url: 'https://github.com/gobijan/shoe/releases/latest', label: 'releases', desc: 'Latest macOS download', external: true },
     issues: { url: 'https://github.com/gobijan/shoe/issues', label: 'issues', desc: 'Bug reports & ideas', external: true },
@@ -38,6 +39,8 @@
     repo: 'github',
     download: 'releases',
     overview: 'docs',
+    changes: 'changelog',
+    'whats-new': 'changelog',
     'llms.txt': 'llms',
     'llms-full.txt': 'llms-full'
   };
@@ -52,7 +55,8 @@
       '  <span class="quake-path" id="quake-path"></span>' +
       '  <nav class="quake-nav" aria-label="Quake navigation">' +
       '    <a href="' + places.home.url + '"' + (loc.area === 'home' ? ' class="is-active"' : '') + '>home</a>' +
-      '    <a href="' + places.docs.url + '"' + (loc.area === 'docs' ? ' class="is-active"' : '') + '>docs</a>' +
+      '    <a href="' + places.docs.url + '"' + (loc.area === 'docs' && loc.slug !== 'changelog' ? ' class="is-active"' : '') + '>docs</a>' +
+      '    <a href="' + places.changelog.url + '"' + (loc.slug === 'changelog' ? ' class="is-active"' : '') + '>changelog</a>' +
       '    <a href="' + places.github.url + '" target="_blank" rel="noopener">github</a>' +
       '    <a href="' + places.releases.url + '" class="quake-hide-sm" target="_blank" rel="noopener">releases</a>' +
       '    <a href="' + places.llms.url + '" class="quake-hide-sm">llms.txt</a>' +
@@ -162,6 +166,7 @@
   function isCurrentPlace(key) {
     if (key === 'home') return loc.area === 'home';
     if (key === 'docs') return loc.area === 'docs' && !loc.slug;
+    if (key === 'changelog') return loc.area === 'docs' && loc.slug === 'changelog';
     return false;
   }
 
