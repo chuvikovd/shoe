@@ -1,4 +1,5 @@
 #import "app.h"
+#import "picker.h"
 
 #include <ctype.h>
 
@@ -17,22 +18,17 @@
  */
 
 #define WIDTH 560
-#define HEADER 51       /* The field, and the line below it */
-#define MARGIN 6        /* Around the list */
+#define MIN_WIDTH 280
 #define MAX_ROWS 12
 
 @implementation FootCommand
 @end
 
-/* Borderless windows don't become key */
-@interface FootPalettePanel : NSPanel
+/* Distinct panel class name kept for smoke-driver.m and capture-driver.m */
+@interface FootPalettePanel : FootPickerPanel
 @end
 
 @implementation FootPalettePanel
-- (BOOL)canBecomeKeyWindow
-{
-    return YES;
-}
 @end
 
 NSString *
@@ -265,15 +261,8 @@ palette_run(FootCommand *command)
     [NSApp sendAction:command.item.action to:command.target from:command.item];
 }
 
-@interface FootPalette : NSObject <NSTableViewDataSource, NSTableViewDelegate,
-                                   NSTextFieldDelegate, NSWindowDelegate>
-@property (nonatomic) NSPanel *panel;
-@property (nonatomic) NSTextField *field;
-@property (nonatomic) NSBox *line;
-@property (nonatomic) NSTableView *table;
-@property (nonatomic) BOOL open;
-@property (nonatomic) NSRect frame;                     /* With all its rows */
-@property (nonatomic, weak) NSWindow *window;           /* The one it was opened in */
+@interface FootPalette : NSObject <FootPickerDelegate>
+@property (nonatomic) FootPicker *picker;
 @property (nonatomic) NSArray<FootCommand *> *commands;
 @property (nonatomic) NSArray<FootCommand *> *shown;    /* Those matching what's typed */
 
@@ -284,124 +273,47 @@ palette_run(FootCommand *command)
 
 @implementation FootPalette
 
-- (void)createPanel
+- (instancetype)init
 {
-    NSPanel *panel = [[FootPalettePanel alloc]
-        initWithContentRect:NSMakeRect(0, 0, WIDTH, HEADER)
-                  styleMask:NSWindowStyleMaskBorderless
-                    backing:NSBackingStoreBuffered
-                      defer:YES];
-    panel.releasedWhenClosed = NO;
-    panel.hidesOnDeactivate = NO;
-    panel.opaque = NO;
-    panel.backgroundColor = NSColor.clearColor;
-    panel.hasShadow = YES;
-    panel.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary |
-        NSWindowCollectionBehaviorTransient;
-    panel.delegate = self;
-    panel.accessibilityTitle = @"Command Palette";
-    self.panel = panel;
+    self = [super init];
+    if (self == nil)
+        return nil;
 
-    NSVisualEffectView *content = [[NSVisualEffectView alloc] init];
-    content.material = NSVisualEffectMaterialMenu;
-    content.state = NSVisualEffectStateActive;
-    content.wantsLayer = YES;
-    content.layer.cornerRadius = 12;
-    content.layer.masksToBounds = YES;
-    panel.contentView = content;
+    _picker = [[FootPicker alloc] initWithDelegate:self
+                                        panelClass:[FootPalettePanel class]
+                                             width:WIDTH
+                                          minWidth:MIN_WIDTH
+                                           maxRows:MAX_ROWS];
+    _picker.accessibilityTitle = @"Command Palette";
+    _picker.fieldAccessibilityLabel = @"Filter commands";
+    _picker.placeholderString = @"Command, setting, machine or theme";
+    return self;
+}
 
-    NSTextField *field = [[NSTextField alloc] init];
-    field.font = [NSFont systemFontOfSize:18];
-    field.bordered = NO;
-    field.drawsBackground = NO;
-    field.focusRingType = NSFocusRingTypeNone;
-    field.delegate = self;
-    field.translatesAutoresizingMaskIntoConstraints = NO;
-    field.accessibilityLabel = @"Filter commands";
-    self.field = field;
-
-    NSBox *line = [[NSBox alloc] init];
-    line.boxType = NSBoxSeparator;
-    line.translatesAutoresizingMaskIntoConstraints = NO;
-    self.line = line;
-
-    NSTableView *table = [[NSTableView alloc] init];
+- (void)picker:(FootPicker *)picker configureTable:(NSTableView *)table
+{
     NSTableColumn *title = [[NSTableColumn alloc] initWithIdentifier:@"title"];
     title.resizingMask = NSTableColumnAutoresizingMask;
     [table addTableColumn:title];
+
     NSTableColumn *keys = [[NSTableColumn alloc] initWithIdentifier:@"shortcut"];
     keys.width = keys.minWidth = keys.maxWidth = 80;
     keys.resizingMask = NSTableColumnNoResizing;
     [table addTableColumn:keys];
-    table.headerView = nil;
-    table.style = NSTableViewStyleInset;
+
     table.rowHeight = 28;
-    table.backgroundColor = NSColor.clearColor;
     table.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
-    table.allowsEmptySelection = NO;
-    table.refusesFirstResponder = YES;  /* The field keeps the keyboard */
-    table.dataSource = self;
-    table.delegate = self;
-    table.target = self;
-    table.action = @selector(clicked:);
     table.accessibilityLabel = @"Commands";
-    self.table = table;
-
-    NSScrollView *scroll = [[NSScrollView alloc] init];
-    scroll.documentView = table;
-    scroll.hasVerticalScroller = YES;
-    scroll.drawsBackground = NO;
-    scroll.translatesAutoresizingMaskIntoConstraints = NO;
-
-    for (NSView *view in @[field, line, scroll])
-        [content addSubview:view];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [field.topAnchor constraintEqualToAnchor:content.topAnchor constant:12],
-        [field.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:18],
-        [field.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-18],
-        [field.heightAnchor constraintEqualToConstant:26],
-
-        [line.topAnchor constraintEqualToAnchor:field.bottomAnchor constant:12],
-        [line.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
-        [line.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
-        [line.heightAnchor constraintEqualToConstant:1],
-
-        [scroll.topAnchor constraintEqualToAnchor:line.bottomAnchor constant:MARGIN],
-        [scroll.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
-        [scroll.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-MARGIN],
-    ]];
-}
-
-/* As high as its rows (up to MAX_ROWS); its top stays where it is */
-- (void)layout
-{
-    const NSInteger rows = MIN(self.shown.count, (NSUInteger)MAX_ROWS);
-
-    /* The list has some room above its first row: as much below the last one */
-    const CGFloat list = rows > 0
-        ? NSMaxY([self.table rectOfRow:rows - 1]) + NSMinY([self.table rectOfRow:0]) : 0;
-    const CGFloat height = HEADER + 2 * MARGIN + list;
-
-    self.line.hidden = rows == 0;
-
-    NSRect frame = self.frame;
-    frame.origin.y = NSMaxY(frame) - height;
-    frame.size.height = height;
-    [self.panel setFrame:frame display:YES];
-    [self.panel invalidateShadow];
 }
 
 /*
  * Those with all the words typed, in the menus' order; first those
  * starting with what's typed.
  */
-- (void)filter
+- (void)picker:(FootPicker *)picker queryDidChange:(NSString *)typed
 {
     const NSStringCompareOptions options = NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch;
-    NSCharacterSet *space = NSCharacterSet.whitespaceCharacterSet;
-    NSString *typed = [self.field.stringValue stringByTrimmingCharactersInSet:space];
+    NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
     NSArray<NSString *> *words = [typed componentsSeparatedByCharactersInSet:space];
 
     NSMutableArray<FootCommand *> *first = [NSMutableArray array];
@@ -427,29 +339,18 @@ palette_run(FootCommand *command)
 
     [first addObjectsFromArray:others];
     self.shown = first;
-
-    [self.table reloadData];
-    if (first.count > 0) {
-        [self.table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
-        [self.table scrollRowToVisible:0];
-    }
-    [self layout];
+    [picker reloadSelectingRow:first.count > 0 ? 0 : -1];
 }
 
-- (void)announceSelectionWithCount:(BOOL)withCount priority:(NSAccessibilityPriorityLevel)priority
+- (NSString *)picker:(FootPicker *)picker announcementWithCount:(BOOL)withCount
 {
-    if (!self.open || !NSWorkspace.sharedWorkspace.isVoiceOverEnabled)
-        return;
-
     const NSUInteger count = self.shown.count;
-    if (count == 0) {
-        accessibility_announce(@"No matching commands", priority);
-        return;
-    }
+    if (count == 0)
+        return @"No matching commands";
 
-    const NSInteger row = self.table.selectedRow;
+    const NSInteger row = picker.table.selectedRow;
     if (row < 0 || (NSUInteger)row >= count)
-        return;
+        return nil;
 
     FootCommand *cmd = self.shown[(NSUInteger)row];
     NSMutableArray<NSString *> *parts = [NSMutableArray arrayWithObject:cmd.title];
@@ -461,94 +362,45 @@ palette_run(FootCommand *command)
         [parts addObject:[NSString stringWithFormat:@"%lu %@",
                           (unsigned long)count, count == 1 ? @"match" : @"matches"]];
     }
-    accessibility_announce([parts componentsJoinedByString:@", "], priority);
-}
-
-- (void)announceFiltered
-{
-    [self announceSelectionWithCount:YES priority:NSAccessibilityPriorityMedium];
-}
-
-- (void)scheduleFilteredAnnouncement
-{
-    [NSObject cancelPreviousPerformRequestsWithTarget:self
-                                             selector:@selector(announceFiltered)
-                                               object:nil];
-    if (NSWorkspace.sharedWorkspace.isVoiceOverEnabled) {
-        [self performSelector:@selector(announceFiltered)
-                   withObject:nil
-                   afterDelay:0.15];
-    }
+    return [parts componentsJoinedByString:@", "];
 }
 
 - (void)show
 {
-    switcher_close();
+    /* Close any other open picker before reading the key window's menu items */
+    picker_close_active();
 
-    if (self.panel == nil)
-        [self createPanel];
-
-    /* While the terminal's window is key: the commands are those it has */
     NSWindow *window = NSApp.keyWindow != nil ? NSApp.keyWindow : NSApp.mainWindow;
     self.commands = commands_of(nil, self.pick != nil);
-    self.window = window;
+
     NSString *prompt = self.pick != nil && self.prompt.length > 0 ? self.prompt : nil;
-    self.panel.accessibilityTitle = prompt != nil ? prompt : @"Command Palette";
-    self.field.accessibilityLabel = prompt != nil ? prompt : @"Filter commands";
-    self.field.placeholderString = prompt != nil
+    self.picker.accessibilityTitle = prompt != nil ? prompt : @"Command Palette";
+    self.picker.fieldAccessibilityLabel = prompt != nil ? prompt : @"Filter commands";
+    self.picker.placeholderString = prompt != nil
         ? prompt : @"Command, setting, machine or theme";
 
-    /* Over the window's upper part; without one, the screen's */
-    NSRect frame;
-    if (window != nil) {
-        const NSRect w = window.frame;
-        frame.size.width = MAX(MIN(WIDTH, NSWidth(w) - 40), 280);
-        frame.origin.x = round(NSMidX(w) - NSWidth(frame) / 2);
-        frame.origin.y = NSMaxY(w) - MIN(80, NSHeight(w) / 4);
-    } else {
-        const NSRect s = NSScreen.mainScreen.visibleFrame;
-        frame.size.width = WIDTH;
-        frame.origin.x = round(NSMidX(s) - WIDTH / 2);
-        frame.origin.y = NSMaxY(s) - round(NSHeight(s) / 5);
-    }
-    frame.size.height = 0;
-    self.frame = frame;
-
-    /* Above the quake terminal too */
-    self.panel.level = window != nil ? MAX(window.level, NSNormalWindowLevel) : NSNormalWindowLevel;
-
-    self.open = YES;
-    self.field.stringValue = @"";
-    [self filter];
-    [self.panel makeKeyAndOrderFront:nil];
-    [self.panel makeFirstResponder:self.field];
-    [self scheduleFilteredAnnouncement];
+    [self.picker openOverWindow:window];
 }
 
 - (void)close
 {
-    if (!self.open)
-        return;
-
-    [NSObject cancelPreviousPerformRequestsWithTarget:self
-                                             selector:@selector(announceFiltered)
-                                               object:nil];
-    self.open = NO;
-    self.pick = nil;
-    self.commands = self.shown = nil;
-    [self.table reloadData];
-
-    const BOOL was_key = self.panel.keyWindow;
-    [self.panel orderOut:nil];
-    if (was_key)
-        [self.window makeKeyWindow];
-    self.window = nil;
+    [self.picker close];
 }
 
-- (void)run:(FootCommand *)command
+- (void)pickerDidClose:(FootPicker *)picker
 {
+    self.pick = nil;
+    self.commands = self.shown = nil;
+}
+
+- (void)picker:(FootPicker *)picker didConfirmRow:(NSInteger)row
+{
+    if (row < 0 || (NSUInteger)row >= self.shown.count)
+        return;
+
+    FootCommand *command = self.shown[(NSUInteger)row];
     void (^pick)(FootCommand *) = self.pick;
-    [self close];
+    [picker close];
 
     if (pick != nil)
         pick(command);
@@ -556,83 +408,24 @@ palette_run(FootCommand *command)
         palette_run(command);
 }
 
-- (void)runSelected
+- (NSInteger)numberOfRowsInPicker:(FootPicker *)picker
 {
-    const NSInteger row = self.table.selectedRow;
-    if (row >= 0 && (NSUInteger)row < self.shown.count)
-        [self run:self.shown[row]];
+    return (NSInteger)self.shown.count;
 }
 
-- (void)clicked:(id)sender
+- (NSView *)picker:(FootPicker *)picker
+viewForTableColumn:(NSTableColumn *)column
+               row:(NSInteger)row
 {
-    const NSInteger row = self.table.clickedRow;
-    if (row >= 0 && (NSUInteger)row < self.shown.count)
-        [self run:self.shown[row]];
-}
-
-- (void)select:(NSInteger)row
-{
-    const NSInteger count = self.shown.count;
-    if (count == 0)
-        return;
-
-    [NSObject cancelPreviousPerformRequestsWithTarget:self
-                                             selector:@selector(announceFiltered)
-                                               object:nil];
-    row = MAX(0, MIN(row, count - 1));
-    [self.table selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
-    [self.table scrollRowToVisible:row];
-    [self announceSelectionWithCount:NO priority:NSAccessibilityPriorityHigh];
-}
-
-- (void)controlTextDidChange:(NSNotification *)notification
-{
-    [self filter];
-    [self scheduleFilteredAnnouncement];
-}
-
-/* The field has the keyboard: the keys that are the list's */
-- (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)selector
-{
-    if (selector == @selector(moveUp:))
-        [self select:self.table.selectedRow - 1];
-    else if (selector == @selector(moveDown:))
-        [self select:self.table.selectedRow + 1];
-    else if (selector == @selector(scrollPageUp:) || selector == @selector(pageUp:))
-        [self select:self.table.selectedRow - MAX_ROWS];
-    else if (selector == @selector(scrollPageDown:) || selector == @selector(pageDown:))
-        [self select:self.table.selectedRow + MAX_ROWS];
-    else if (selector == @selector(insertNewline:))
-        [self runSelected];
-    else if (selector == @selector(cancelOperation:))
-        [self close];
-    else
-        return NO;
-    return YES;
-}
-
-/* E.g. a click in another window */
-- (void)windowDidResignKey:(NSNotification *)notification
-{
-    [self close];
-}
-
-- (NSInteger)numberOfRowsInTableView:(NSTableView *)table
-{
-    return self.shown.count;
-}
-
-- (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row
-{
-    FootCommand *command = self.shown[row];
+    FootCommand *command = self.shown[(NSUInteger)row];
 
     if ([column.identifier isEqualToString:@"title"]) {
-        NSTableCellView *cell = cell_view(table, @"title", NSTextAlignmentNatural);
+        NSTableCellView *cell = cell_view(picker.table, @"title", NSTextAlignmentNatural);
         cell.textField.stringValue = command.title;
         return cell;
     }
 
-    NSTableCellView *cell = cell_view(table, @"shortcut", NSTextAlignmentRight);
+    NSTableCellView *cell = cell_view(picker.table, @"shortcut", NSTextAlignmentRight);
     cell.textField.stringValue = command.shortcut.length == 0 && command.checked
         ? @"✓" : command.shortcut;
     cell.textField.textColor = NSColor.secondaryLabelColor;
@@ -644,12 +437,20 @@ palette_run(FootCommand *command)
 static FootPalette *palette;
 
 void
+palette_warmup(void)
+{
+    if (palette == nil)
+        palette = [[FootPalette alloc] init];
+    [palette.picker warmUp];
+}
+
+void
 palette_toggle(void)
 {
     if (palette == nil)
         palette = [[FootPalette alloc] init];
 
-    if (palette.open)
+    if (palette.picker.open)
         [palette close];
     else
         [palette show];
@@ -661,7 +462,7 @@ palette_pick(NSString *prompt, void (^picked)(FootCommand *command))
     if (palette == nil)
         palette = [[FootPalette alloc] init];
 
-    [palette close];
+    picker_close_active();
     palette.pick = picked;
     palette.prompt = prompt;
     [palette show];
@@ -670,12 +471,12 @@ palette_pick(NSString *prompt, void (^picked)(FootCommand *command))
 void
 palette_close(void)
 {
-    if (palette != nil && palette.open)
+    if (palette != nil && palette.picker.open)
         [palette close];
 }
 
 bool
 palette_is_open(void)
 {
-    return palette.open;
+    return palette != nil && palette.picker.open;
 }

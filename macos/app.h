@@ -50,12 +50,14 @@ void notifications_init(void);
 
 /* themes.m: View > Theme */
 NSMenuItem *themes_menu_item(void);
+void themes_warmup(void);
 
 /*
  * settings.m: foot > Settings: options of foot.ini, to choose from. An
  * item writes its option to the file, and the configuration is reloaded.
  */
 NSMenuItem *settings_menu_item(void);
+void settings_warmup(void);
 
 /* 'term's font size (e.g. after Cmd-+) is foot.ini's from now on */
 void settings_set_font_size(const struct terminal *term);
@@ -126,10 +128,16 @@ void connections_remember(NSString *address);
 /* 'text', if it's an address (nil: it isn't, e.g. an option, or empty) */
 NSString *connections_address(NSString *text);
 
+/* picker.m: unified floating Spotlight-style picker (palette.m, switcher.m) */
+bool picker_is_open(void);
+void picker_close_active(void);
+void picker_warmup_all(void);
+
 /*
  * palette.m: View > Command Palette: what the menus have (the other
  * machines and the themes too), found by typing. Opens it, or closes it.
  */
+void palette_warmup(void);
 void palette_toggle(void);
 void palette_close(void);
 bool palette_is_open(void);
@@ -138,6 +146,8 @@ bool palette_is_open(void);
  * switcher.m: Window > Switch Terminal (Cmd+P): fuzzy switcher across
  * all open windows, tabs, splits, remote sessions, and the Quake terminal.
  */
+void switcher_warmup(void);
+uint64_t switcher_next_id(void);
 void switcher_toggle(void);
 void switcher_close(void);
 bool switcher_is_open(void);

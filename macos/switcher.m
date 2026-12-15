@@ -1,11 +1,14 @@
 #import "app.h"
+#import "picker.h"
 #import "split-view.h"
 
 #import <Carbon/Carbon.h>
 
 #include <libproc.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysctl.h>
 
 #include "session.h"
 #include "status.h"
@@ -17,39 +20,58 @@
  * terminal), showing live Program Status, host, folder, and foreground
  * program.
  *
- * When empty, the current terminal goes last; unfocused waiting terminals
- * (blocked, error, done) appear first, followed by other terminals in
- * most-recently-used order (so Cmd+P + Return toggles back to your
- * previous terminal unless another terminal needs attention).
+ * When empty, terminals keep a stable structural order — OS windows in
+ * creation order, tabs left-to-right, splits in visual order, with Quake
+ * last — so Cmd+1..Cmd+9 and Cmd+0 stay predictable for muscle memory.
+ * The current terminal stays in place and starts selected for immediate
+ * orientation; Up/Down navigate relative to it with wrap-around.
+ *
+ * Visual structure is progressive: multi-split tabs get a subtle left
+ * vertical rail, multiple OS windows (and Quake) are separated by a fine
+ * horizontal hairline, and quiet scope icons indicate same-tab split
+ * refocus vs. another OS window (helpful while filtering too).
  *
  * Typing matches across title, host, program (substring + fuzzy
  * subsequence), shortened folder and status message (substring), and
- * status keywords / "quake" (exact/prefix word match).
+ * status keywords / "quake" (exact/prefix word match), selecting the top
+ * match.
  */
 
 #define WIDTH 620
-#define HEADER 51
-#define MARGIN 6
+#define MIN_WIDTH 320
 #define ROW_HEIGHT 44
 #define MAX_ROWS 10
 
-/* Borderless windows don't become key */
-@interface FootSwitcherPanel : NSPanel
-@property (nonatomic, copy) BOOL (^onKey)(NSEvent *event);
+typedef NS_ENUM(NSInteger, FootSwitcherScope) {
+    FootSwitcherScopeCurrent = 0,
+    FootSwitcherScopeSplit,   /* Another split in the current tab */
+    FootSwitcherScopeTab,     /* Another tab in the current window */
+    FootSwitcherScopeWindow,  /* Another OS window */
+    FootSwitcherScopeQuake,   /* The Quake terminal */
+};
+
+typedef NS_ENUM(NSInteger, FootSwitcherIconKind) {
+    FootSwitcherIconShell = 0,
+    FootSwitcherIconClaude,
+    FootSwitcherIconAntigravity,
+    FootSwitcherIconGemini,
+    FootSwitcherIconCodex,
+    FootSwitcherIconAgent,
+    FootSwitcherIconEditor,
+    FootSwitcherIconGit,
+    FootSwitcherIconDocker,
+    FootSwitcherIconK8s,
+    FootSwitcherIconMonitor,
+    FootSwitcherIconBuild,
+    FootSwitcherIconRemote,
+    FootSwitcherIconCount,
+};
+
+/* Class name kept for smoke-driver.m / capture-driver.m */
+@interface FootSwitcherPanel : FootPickerPanel
 @end
 
 @implementation FootSwitcherPanel
-- (BOOL)canBecomeKeyWindow
-{
-    return YES;
-}
-
-- (BOOL)performKeyEquivalent:(NSEvent *)event
-{
-    if (self.onKey != nil && self.onKey(event))
-        return YES;
-    return [super performKeyEquivalent:event];
-}
 @end
 
 @interface FootTerminalEntry : NSObject
@@ -75,6 +97,17 @@
 @property (nonatomic) BOOL quake;
 @property (nonatomic) BOOL current;
 @property (nonatomic) uint64_t focusSerial;
+@property (nonatomic) uint64_t windowOrder;
+@property (nonatomic) uint64_t windowGroupTieId;
+@property (nonatomic) NSUInteger tabIndex;
+@property (nonatomic) NSUInteger paneIndex;
+@property (nonatomic) NSUInteger windowGroupKey;
+@property (nonatomic) NSUInteger tabKey;
+@property (nonatomic) FootSwitcherScope scope;
+@property (nonatomic) FootSwitcherIconKind iconKind;
+@property (nonatomic) FootPickerSplitPos splitPos;
+@property (nonatomic) NSInteger tableRow;
+@property (nonatomic) NSUInteger entryIndex;
 @property (nonatomic) int score;
 @end
 
@@ -84,12 +117,32 @@
 static bool switcher_switching;
 static uint64_t next_switcher_id;
 
+uint64_t
+switcher_next_id(void)
+{
+    return ++next_switcher_id;
+}
+
 static uint64_t
 switcher_id_of(struct wl_window *win)
 {
     if (win->switcher_id == 0)
-        win->switcher_id = ++next_switcher_id;
+        win->switcher_id = switcher_next_id();
     return win->switcher_id;
+}
+
+static NSUInteger
+window_group_key_of(NSWindow *nswin)
+{
+    if (nswin == nil)
+        return 0;
+    NSWindowTabGroup *group = nswin.tabGroup;
+    if (group != nil)
+        return (NSUInteger)(__bridge void *)group;
+    NSArray<NSWindow *> *tabs = nswin.tabbedWindows;
+    if (tabs.count > 0)
+        return (NSUInteger)(__bridge void *)tabs.firstObject;
+    return (NSUInteger)(__bridge void *)nswin;
 }
 
 static NSString *
@@ -123,8 +176,432 @@ shorten_home(NSString *path)
 }
 
 static NSString *
-program_of(const struct terminal *term, bool is_remote)
+basename_token(const char *path)
 {
+    if (path == NULL || path[0] == '\0')
+        return @"";
+    const char *slash = strrchr(path, '/');
+    const char *base = slash != NULL ? slash + 1 : path;
+    while (*base == '-')
+        base++;
+    return safe_string(base);
+}
+
+static BOOL
+is_known_shell(NSString *tok)
+{
+    static NSSet<NSString *> *shells;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shells = [NSSet setWithArray:@[
+            @"fish", @"zsh", @"bash", @"sh", @"dash", @"ash", @"ksh",
+            @"tcsh", @"csh", @"nu", @"nushell", @"pwsh", @"elvish", @"xonsh",
+        ]];
+    });
+    return [shells containsObject:tok];
+}
+
+static BOOL
+is_wrapper_runtime(NSString *tok)
+{
+    if (tok.length == 0)
+        return NO;
+    /* Version-named executables (e.g. ~/.local/share/claude/versions/2.1.x) */
+    const unichar c0 = [tok characterAtIndex:0];
+    if (c0 >= '0' && c0 <= '9')
+        return YES;
+    if ([tok hasPrefix:@"python"])
+        return YES;
+
+    static NSSet<NSString *> *wrappers;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        wrappers = [NSSet setWithArray:@[
+            @"node", @"nodejs", @"bun", @"deno", @"ruby", @"perl",
+            @"env", @"npx", @"pnpx", @"uv", @"uvx", @"npm", @"pnpm", @"yarn",
+        ]];
+    });
+    return [wrappers containsObject:tok];
+}
+
+static BOOL
+match_tool_icon(NSString *raw, FootSwitcherIconKind *out_kind, NSString **out_clean_name)
+{
+    if (raw.length == 0)
+        return NO;
+
+    NSString *tok = [raw.lowercaseString
+        stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"-:"]];
+    if (tok.length == 0)
+        return NO;
+
+    static NSDictionary<NSString *, NSNumber *> *table;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        table = @{
+            /* AI coding agents */
+            @"claude":       @(FootSwitcherIconClaude),
+            @"claude-code":  @(FootSwitcherIconClaude),
+            @"agy":          @(FootSwitcherIconAntigravity),
+            @"antigravity":  @(FootSwitcherIconAntigravity),
+            @"gemini":       @(FootSwitcherIconGemini),
+            @"gemini-cli":   @(FootSwitcherIconGemini),
+            @"codex":        @(FootSwitcherIconCodex),
+            @"openai":       @(FootSwitcherIconCodex),
+            @"opencode":     @(FootSwitcherIconAgent),
+            @"aider":        @(FootSwitcherIconAgent),
+            @"amp":          @(FootSwitcherIconAgent),
+            @"goose":        @(FootSwitcherIconAgent),
+            @"pi":           @(FootSwitcherIconAgent),
+            @"cline":        @(FootSwitcherIconAgent),
+            @"roo":          @(FootSwitcherIconAgent),
+            @"kilo":         @(FootSwitcherIconAgent),
+            @"copilot":      @(FootSwitcherIconAgent),
+            @"droid":        @(FootSwitcherIconAgent),
+            @"kiro":         @(FootSwitcherIconAgent),
+            @"crush":        @(FootSwitcherIconAgent),
+            @"cursor-agent": @(FootSwitcherIconAgent),
+            @"qwen":         @(FootSwitcherIconAgent),
+            @"mistral-vibe": @(FootSwitcherIconAgent),
+
+            /* Editors */
+            @"hx":           @(FootSwitcherIconEditor),
+            @"helix":        @(FootSwitcherIconEditor),
+            @"nvim":         @(FootSwitcherIconEditor),
+            @"vim":          @(FootSwitcherIconEditor),
+            @"vi":           @(FootSwitcherIconEditor),
+            @"vimdiff":      @(FootSwitcherIconEditor),
+            @"nano":         @(FootSwitcherIconEditor),
+            @"emacs":        @(FootSwitcherIconEditor),
+            @"micro":        @(FootSwitcherIconEditor),
+            @"kak":          @(FootSwitcherIconEditor),
+            @"kakoune":      @(FootSwitcherIconEditor),
+            @"fresh":        @(FootSwitcherIconEditor),
+
+            /* Git */
+            @"gitui":        @(FootSwitcherIconGit),
+            @"lazygit":      @(FootSwitcherIconGit),
+            @"tig":          @(FootSwitcherIconGit),
+            @"git":          @(FootSwitcherIconGit),
+            @"gh":           @(FootSwitcherIconGit),
+            @"jj":           @(FootSwitcherIconGit),
+            @"jujutsu":      @(FootSwitcherIconGit),
+            @"gitk":         @(FootSwitcherIconGit),
+
+            /* Containers */
+            @"docker":       @(FootSwitcherIconDocker),
+            @"podman":       @(FootSwitcherIconDocker),
+            @"lazydocker":   @(FootSwitcherIconDocker),
+            @"colima":       @(FootSwitcherIconDocker),
+            @"orb":          @(FootSwitcherIconDocker),
+            @"orbctl":       @(FootSwitcherIconDocker),
+            @"nerdctl":      @(FootSwitcherIconDocker),
+            @"lima":         @(FootSwitcherIconDocker),
+            @"limactl":      @(FootSwitcherIconDocker),
+
+            /* Kubernetes */
+            @"k9s":          @(FootSwitcherIconK8s),
+            @"kubectl":      @(FootSwitcherIconK8s),
+            @"helm":         @(FootSwitcherIconK8s),
+            @"kubectx":      @(FootSwitcherIconK8s),
+            @"kubens":       @(FootSwitcherIconK8s),
+            @"minikube":     @(FootSwitcherIconK8s),
+            @"kind":         @(FootSwitcherIconK8s),
+            @"k3d":          @(FootSwitcherIconK8s),
+            @"stern":        @(FootSwitcherIconK8s),
+            @"tilt":         @(FootSwitcherIconK8s),
+
+            /* System monitors */
+            @"btop":         @(FootSwitcherIconMonitor),
+            @"htop":         @(FootSwitcherIconMonitor),
+            @"top":          @(FootSwitcherIconMonitor),
+            @"btm":          @(FootSwitcherIconMonitor),
+            @"bottom":       @(FootSwitcherIconMonitor),
+            @"glances":      @(FootSwitcherIconMonitor),
+            @"nvtop":        @(FootSwitcherIconMonitor),
+            @"mactop":       @(FootSwitcherIconMonitor),
+            @"asitop":       @(FootSwitcherIconMonitor),
+            @"ctop":         @(FootSwitcherIconMonitor),
+            @"bandwhich":    @(FootSwitcherIconMonitor),
+
+            /* Build & test runners */
+            @"make":         @(FootSwitcherIconBuild),
+            @"gmake":        @(FootSwitcherIconBuild),
+            @"ninja":        @(FootSwitcherIconBuild),
+            @"meson":        @(FootSwitcherIconBuild),
+            @"cmake":        @(FootSwitcherIconBuild),
+            @"cargo":        @(FootSwitcherIconBuild),
+            @"turbo":        @(FootSwitcherIconBuild),
+            @"turborepo":    @(FootSwitcherIconBuild),
+            @"vite":         @(FootSwitcherIconBuild),
+            @"webpack":      @(FootSwitcherIconBuild),
+            @"esbuild":      @(FootSwitcherIconBuild),
+            @"tsc":          @(FootSwitcherIconBuild),
+            @"pytest":       @(FootSwitcherIconBuild),
+            @"jest":         @(FootSwitcherIconBuild),
+            @"vitest":       @(FootSwitcherIconBuild),
+            @"go":           @(FootSwitcherIconBuild),
+            @"gradle":       @(FootSwitcherIconBuild),
+            @"mvn":          @(FootSwitcherIconBuild),
+            @"bazel":        @(FootSwitcherIconBuild),
+            @"just":         @(FootSwitcherIconBuild),
+
+            /* Local SSH / remote sessions */
+            @"ssh":          @(FootSwitcherIconRemote),
+            @"mosh":         @(FootSwitcherIconRemote),
+            @"mosh-client":  @(FootSwitcherIconRemote),
+            @"sftp":         @(FootSwitcherIconRemote),
+            @"scp":          @(FootSwitcherIconRemote),
+        };
+    });
+
+    NSNumber *n = table[tok];
+    if (n == nil)
+        return NO;
+
+    if (out_kind != NULL)
+        *out_kind = (FootSwitcherIconKind)n.integerValue;
+    if (out_clean_name != NULL)
+        *out_clean_name = tok;
+    return YES;
+}
+
+/* Short/common words that are fine for exact process names, but too noisy in titles or parent dirs */
+static BOOL
+is_ambiguous_tool_word(NSString *raw)
+{
+    if (raw.length == 0)
+        return YES;
+    NSString *tok = [raw.lowercaseString
+        stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"-:"]];
+
+    static NSSet<NSString *> *ambiguous;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        ambiguous = [NSSet setWithArray:@[
+            @"go", @"top", @"kind", @"just", @"fresh", @"crush", @"amp",
+            @"pi", @"roo", @"orb", @"lima", @"tilt", @"stern", @"turbo",
+            @"micro", @"bottom", @"goose", @"kilo", @"vi", @"gh", @"jj",
+        ]];
+    });
+    return [ambiguous containsObject:tok];
+}
+
+static BOOL
+is_generic_entrypoint(NSString *name)
+{
+    if (name.length == 0)
+        return NO;
+    const unichar c0 = [name characterAtIndex:0];
+    if (c0 >= '0' && c0 <= '9')
+        return YES;
+
+    static NSSet<NSString *> *entries;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        entries = [NSSet setWithArray:@[
+            @"cli.js", @"index.js", @"main.js",
+            @"cli.mjs", @"index.mjs", @"main.mjs",
+            @"cli.cjs", @"index.cjs", @"main.cjs",
+            @"cli.py", @"main.py", @"__main__.py",
+            @"bin",
+        ]];
+    });
+    return [entries containsObject:name.lowercaseString];
+}
+
+static BOOL
+is_packaging_subdir(NSString *dir)
+{
+    static NSSet<NSString *> *dirs;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dirs = [NSSet setWithArray:@[
+            @"versions", @"dist", @"lib", @"build", @"out", @"src", @"bin", @"libexec",
+        ]];
+    });
+    return [dirs containsObject:dir.lowercaseString];
+}
+
+static BOOL
+match_path_components(const char *path, FootSwitcherIconKind *out_kind, NSString **out_clean_name)
+{
+    if (path == NULL || path[0] == '\0')
+        return NO;
+    NSString *s = safe_string(path);
+    if (s.length == 0)
+        return NO;
+
+    NSArray<NSString *> *parts = [s componentsSeparatedByString:@"/"];
+    if (parts.count == 0)
+        return NO;
+
+    /* 1. Exact basename (e.g. /opt/homebrew/bin/aider, node_modules/.bin/vite) */
+    NSString *base = parts.lastObject;
+    if (match_tool_icon(base, out_kind, out_clean_name))
+        return YES;
+
+    /* 2. Package directory immediately after the last node_modules/ (skipping @scope) */
+    for (NSInteger i = (NSInteger)parts.count - 2; i >= 0; i--) {
+        if ([parts[(NSUInteger)i] isEqualToString:@"node_modules"]) {
+            NSUInteger pkg_idx = (NSUInteger)i + 1;
+            if (pkg_idx < parts.count && [parts[pkg_idx] hasPrefix:@"@"])
+                pkg_idx++;
+            if (pkg_idx < parts.count &&
+                match_tool_icon(parts[pkg_idx], out_kind, out_clean_name))
+            {
+                return YES;
+            }
+            break;
+        }
+    }
+
+    /*
+     * 3. For version-named binaries (~/.local/share/claude/versions/2.1.x) or
+     * generic entrypoints (cli.js, index.js, main.py), walk up past packaging
+     * subdirectories to the owning tool directory (ignoring ambiguous words
+     * such as ~/go/bin/index.js or ~/src/kind/index.js).
+     */
+    if (is_generic_entrypoint(base) && parts.count >= 2) {
+        NSInteger idx = (NSInteger)parts.count - 2;
+        int skipped = 0;
+        while (idx >= 0 && skipped < 2 && is_packaging_subdir(parts[(NSUInteger)idx])) {
+            idx--;
+            skipped++;
+        }
+        if (idx >= 0 && !is_ambiguous_tool_word(parts[(NSUInteger)idx]) &&
+            match_tool_icon(parts[(NSUInteger)idx], out_kind, out_clean_name))
+        {
+            return YES;
+        }
+    }
+
+    return NO;
+}
+
+static size_t
+procargs_max_size(void)
+{
+    static size_t limit = 262144;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        int argmax = 0;
+        size_t len = sizeof(argmax);
+        if (sysctlbyname("kern.argmax", &argmax, &len, NULL, 0) == 0 && argmax > 0)
+            limit = MIN(MAX((size_t)argmax, (size_t)262144), (size_t)1048576);
+    });
+    return limit;
+}
+
+static void
+inspect_pid_procargs(pid_t pid, NSString **out_program, FootSwitcherIconKind *out_icon,
+                     BOOL *out_matched)
+{
+    int mib[3] = {CTL_KERN, KERN_PROCARGS2, pid};
+    size_t size = 0;
+    if (sysctl(mib, 3, NULL, &size, NULL, 0) != 0 ||
+        size <= sizeof(int) || size > procargs_max_size())
+    {
+        return;
+    }
+
+    char *buf = malloc(size);
+    if (buf == NULL)
+        return;
+    if (sysctl(mib, 3, buf, &size, NULL, 0) != 0 || size <= sizeof(int)) {
+        free(buf);
+        return;
+    }
+
+    int argc = 0;
+    memcpy(&argc, buf, sizeof(argc));
+    if (argc < 1) {
+        free(buf);
+        return;
+    }
+    if (argc > 4)
+        argc = 4;
+
+    size_t pos = sizeof(int);
+    const char *exec_path = NULL;
+    char *nul = memchr(buf + pos, '\0', size - pos);
+    if (nul != NULL) {
+        exec_path = buf + pos;
+        pos = (size_t)(nul - buf) + 1;
+        while (pos < size && buf[pos] == '\0')
+            pos++;
+    } else {
+        free(buf);
+        return;
+    }
+
+    const char *argv[4] = {NULL, NULL, NULL, NULL};
+    int got = 0;
+    for (int i = 0; i < argc && pos < size; i++) {
+        nul = memchr(buf + pos, '\0', size - pos);
+        if (nul == NULL)
+            break;
+        argv[got++] = buf + pos;
+        pos = (size_t)(nul - buf) + 1;
+    }
+
+    /* Check argv[0] first, then script args / exec_path for wrapped or versioned binaries */
+    NSString *arg0 = got > 0 ? basename_token(argv[0]) : @"";
+    NSString *clean = nil;
+    if (match_tool_icon(arg0, out_icon, &clean)) {
+        *out_matched = YES;
+        if (clean.length > 0)
+            *out_program = clean;
+        free(buf);
+        return;
+    }
+
+    NSString *arg0_lower = arg0.lowercaseString;
+    NSString *prog_lower = (*out_program).lowercaseString;
+    if (is_wrapper_runtime(arg0_lower) ||
+        (![arg0_lower isEqualToString:prog_lower] && is_wrapper_runtime(prog_lower)))
+    {
+        for (int i = 1; i < got; i++) {
+            if (argv[i][0] == '\0' || argv[i][0] == '-')
+                continue;
+            if (match_path_components(argv[i], out_icon, &clean)) {
+                *out_matched = YES;
+                if (clean.length > 0)
+                    *out_program = clean;
+                free(buf);
+                return;
+            }
+        }
+        if (match_path_components(exec_path, out_icon, &clean)) {
+            *out_matched = YES;
+            if (clean.length > 0)
+                *out_program = clean;
+            free(buf);
+            return;
+        }
+    }
+
+    free(buf);
+}
+
+@interface FootProcInfo : NSObject
+@property (nonatomic, copy) NSString *procName;
+@property (nonatomic, copy) NSString *program;
+@property (nonatomic) FootSwitcherIconKind icon;
+@property (nonatomic) BOOL matched;
+@end
+
+@implementation FootProcInfo
+@end
+
+static NSString *
+program_and_icon_of(const struct terminal *term, bool is_remote,
+                    NSMutableDictionary<NSNumber *, FootProcInfo *> *proc_cache,
+                    FootSwitcherIconKind *out_icon, BOOL *out_icon_matched)
+{
+    *out_icon = FootSwitcherIconShell;
+    *out_icon_matched = NO;
+
     /* On remote machines, PIDs belong to the remote host, not this Mac */
     if (is_remote)
         return @"";
@@ -132,10 +609,67 @@ program_of(const struct terminal *term, bool is_remote)
     const pid_t pids[] = {terminal_foreground_pgrp(term), terminal_pid(term)};
     for (size_t i = 0; i < sizeof(pids) / sizeof(pids[0]); i++) {
         char name[2 * MAXCOMLEN + 1];
-        if (pids[i] > 0 && proc_name(pids[i], name, sizeof(name)) > 0)
-            return safe_string(name);
+        if (pids[i] > 0 && proc_name(pids[i], name, sizeof(name)) > 0) {
+            NSString *raw_proc = safe_string(name);
+            NSNumber *key = @(pids[i]);
+            FootProcInfo *cached = proc_cache != nil ? proc_cache[key] : nil;
+            if (cached != nil && [cached.procName isEqualToString:raw_proc]) {
+                *out_icon = cached.icon;
+                *out_icon_matched = cached.matched;
+                return cached.program;
+            }
+
+            NSString *prog = raw_proc;
+            NSString *clean = nil;
+            if (match_tool_icon(prog, out_icon, &clean)) {
+                *out_icon_matched = YES;
+                if (clean.length > 0)
+                    prog = clean;
+            } else if (!is_known_shell(prog.lowercaseString)) {
+                inspect_pid_procargs(pids[i], &prog, out_icon, out_icon_matched);
+            }
+
+            if (proc_cache != nil) {
+                FootProcInfo *info = [[FootProcInfo alloc] init];
+                info.procName = raw_proc;
+                info.program = prog;
+                info.icon = *out_icon;
+                info.matched = *out_icon_matched;
+                proc_cache[key] = info;
+            }
+            return prog;
+        }
     }
     return @"";
+}
+
+static BOOL
+match_title_icon(NSString *title, FootSwitcherIconKind *out_kind)
+{
+    if (title.length == 0)
+        return NO;
+
+    NSCharacterSet *ws = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    NSString *trimmed = [title stringByTrimmingCharactersInSet:ws];
+    if (trimmed.length == 0)
+        return NO;
+
+    /* Skip path titles (~/Work/claude-app, /usr/local/...) to avoid false positives */
+    const unichar c0 = [trimmed characterAtIndex:0];
+    if (c0 == '/' || c0 == '~' || c0 == '.')
+        return NO;
+
+    NSCharacterSet *sep = [NSCharacterSet characterSetWithCharactersInString:@" \t·—|()[]"];
+    NSArray<NSString *> *parts = [trimmed componentsSeparatedByCharactersInSet:sep];
+    for (NSString *part in parts) {
+        if (part.length == 0)
+            continue;
+        /* Only check the leading non-empty word token, excluding ambiguous English words */
+        if (is_ambiguous_tool_word(part))
+            return NO;
+        return match_tool_icon(part, out_kind, NULL);
+    }
+    return NO;
 }
 
 static int
@@ -150,23 +684,6 @@ status_urgency(enum status_state state)
     case STATUS_NONE:
     default:
         return 0;
-    }
-}
-
-static NSString *
-status_glyph(enum status_state state, int progress)
-{
-    switch (state) {
-    case STATUS_BLOCKED: return @"●";
-    case STATUS_ERROR:   return @"✕";
-    case STATUS_DONE:    return @"✓";
-    case STATUS_WORKING:
-        return progress < 0 ? @"◌" : progress < 25 ? @"○" : progress < 50 ? @"◔"
-             : progress < 75 ? @"◑" : progress < 100 ? @"◕" : @"●";
-    case STATUS_IDLE:
-    case STATUS_NONE:
-    default:
-        return @"";
     }
 }
 
@@ -423,14 +940,22 @@ active_terminal(void)
 }
 
 static NSArray<FootTerminalEntry *> *
-collect_entries(void)
+collect_entries(NSMutableDictionary<NSNumber *, FootProcInfo *> *proc_cache)
 {
     struct wayland *wayl = app_wayland();
     if (wayl == NULL)
         return @[];
 
     const struct terminal *current = active_terminal();
+    NSWindow *current_nswin = (current != NULL && current->window != NULL &&
+                               current->window->nswindow != NULL)
+        ? (__bridge NSWindow *)current->window->nswindow : nil;
+    const NSUInteger current_group_key = window_group_key_of(current_nswin);
+    const NSUInteger current_tab_key = (NSUInteger)(__bridge void *)current_nswin;
+
     NSMutableArray<FootTerminalEntry *> *entries = [NSMutableArray array];
+    NSMutableDictionary<NSNumber *, NSNumber *> *group_order = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSNumber *, NSNumber *> *group_tie = [NSMutableDictionary dictionary];
 
     tll_foreach(wayl->terms, it) {
         struct terminal *term = it->item;
@@ -438,6 +963,7 @@ collect_entries(void)
         if (win == NULL || win->nswindow == NULL || term->shutdown.in_progress)
             continue;
 
+        NSWindow *nswin = (__bridge NSWindow *)win->nswindow;
         const char *host = term->session != NULL ? session_link_host(term->session) : NULL;
         const bool is_remote = host != NULL && host[0] != '\0';
 
@@ -449,9 +975,52 @@ collect_entries(void)
         e.current = (term == current);
         e.focusSerial = win->focus_serial;
 
+        e.windowGroupKey = window_group_key_of(nswin);
+        e.tabKey = (NSUInteger)(__bridge void *)nswin;
+        if (e.quake) {
+            e.windowOrder = UINT64_MAX;
+            e.windowGroupTieId = UINT64_MAX;
+        } else {
+            const uint64_t ord = win->window_order != 0 ? win->window_order : e.switcherId;
+            NSNumber *gkey = @(e.windowGroupKey);
+            NSNumber *cur_ord = group_order[gkey];
+            if (cur_ord == nil || ord < cur_ord.unsignedLongLongValue)
+                group_order[gkey] = @(ord);
+            NSNumber *cur_tie = group_tie[gkey];
+            if (cur_tie == nil || e.switcherId < cur_tie.unsignedLongLongValue)
+                group_tie[gkey] = @(e.switcherId);
+        }
+
+        NSArray<NSWindow *> *tabs = nswin.tabbedWindows;
+        const NSUInteger tab_idx = tabs != nil ? [tabs indexOfObjectIdenticalTo:nswin] : NSNotFound;
+        e.tabIndex = (tab_idx != NSNotFound) ? tab_idx : 0;
+
+        FootSplitView *splits = (__bridge FootSplitView *)win->splits;
+        NSUInteger pane_idx = NSNotFound;
+        if (splits != nil && win->view != NULL)
+            pane_idx = [splits.panes indexOfObjectIdenticalTo:(__bridge id)win->view];
+        e.paneIndex = (pane_idx != NSNotFound) ? pane_idx : 0;
+
+        if (e.current) {
+            e.scope = FootSwitcherScopeCurrent;
+        } else if (current_nswin != nil && e.tabKey == current_tab_key) {
+            e.scope = FootSwitcherScopeSplit;
+        } else if (e.quake) {
+            e.scope = FootSwitcherScopeQuake;
+        } else if (current_nswin != nil && e.windowGroupKey == current_group_key) {
+            e.scope = FootSwitcherScopeTab;
+        } else if (current_nswin != nil) {
+            e.scope = FootSwitcherScopeWindow;
+        } else {
+            e.scope = FootSwitcherScopeTab;
+        }
+
         NSString *cwd = safe_string(term->cwd);
         NSString *short_cwd = shorten_home(cwd);
-        NSString *program = program_of(term, is_remote);
+        FootSwitcherIconKind proc_icon = FootSwitcherIconShell;
+        BOOL proc_icon_matched = NO;
+        NSString *program = program_and_icon_of(term, is_remote, proc_cache,
+                                                &proc_icon, &proc_icon_matched);
         NSString *raw_title = safe_string(win->fixed_title != NULL
                                           ? win->fixed_title : term->window_title);
 
@@ -527,6 +1096,17 @@ collect_entries(void)
             e.statusTokens = @[];
         }
 
+        /* Resolve program/agent icon: OSC 7501 app -> local foreground process -> title -> remote/shell */
+        FootSwitcherIconKind icon = is_remote ? FootSwitcherIconRemote : FootSwitcherIconShell;
+        FootSwitcherIconKind matched_icon = FootSwitcherIconShell;
+        if (e.statusApp.length > 0 && match_tool_icon(e.statusApp, &matched_icon, NULL))
+            icon = matched_icon;
+        else if (proc_icon_matched)
+            icon = proc_icon;
+        else if (match_title_icon(e.title, &matched_icon))
+            icon = matched_icon;
+        e.iconKind = icon;
+
         /* Subtitle: status text (if any), shortened folder, and foreground program */
         NSMutableArray<NSString *> *sub = [NSMutableArray array];
         if (e.statusText.length > 0)
@@ -543,6 +1123,16 @@ collect_entries(void)
         [entries addObject:e];
     }
 
+    for (FootTerminalEntry *e in entries) {
+        if (!e.quake) {
+            NSNumber *gkey = @(e.windowGroupKey);
+            NSNumber *ord = group_order[gkey];
+            NSNumber *tie = group_tie[gkey];
+            e.windowOrder = ord != nil ? ord.unsignedLongLongValue : e.switcherId;
+            e.windowGroupTieId = tie != nil ? tie.unsignedLongLongValue : e.switcherId;
+        }
+    }
+
     return entries;
 }
 
@@ -553,6 +1143,115 @@ collect_entries(void)
 
 @implementation FootSwitcherCell
 @end
+
+@interface FootSwitcherMetaCell : NSTableCellView
+@property (nonatomic) NSTextField *tagLabel;
+@property (nonatomic) NSImageView *scopeIcon;
+@property (nonatomic) NSTextField *keyLabel;
+@property (nonatomic) NSTextField *secondary;
+@property (nonatomic, copy) NSString *statusLabelText;
+@property (nonatomic) NSColor *statusColorValue;
+@property (nonatomic) BOOL isCurrentEntry;
+- (void)updateAppearance;
+@end
+
+@implementation FootSwitcherMetaCell
+
+- (void)updateAppearance
+{
+    const BOOL emphasized = (self.backgroundStyle == NSBackgroundStyleEmphasized);
+
+    self.scopeIcon.contentTintColor = emphasized
+        ? [NSColor.whiteColor colorWithAlphaComponent:0.85]
+        : [NSColor.secondaryLabelColor colorWithAlphaComponent:0.75];
+
+    NSFont *font = [NSFont systemFontOfSize:11];
+    if (self.statusLabelText.length > 0 && self.isCurrentEntry) {
+        NSMutableParagraphStyle *para = [[NSMutableParagraphStyle alloc] init];
+        para.alignment = NSTextAlignmentRight;
+        para.lineBreakMode = NSLineBreakByTruncatingTail;
+
+        NSColor *status_col = emphasized ? NSColor.whiteColor
+            : (self.statusColorValue != nil ? self.statusColorValue : NSColor.secondaryLabelColor);
+        NSColor *cur_col = emphasized
+            ? [NSColor.whiteColor colorWithAlphaComponent:0.75]
+            : NSColor.tertiaryLabelColor;
+
+        NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] init];
+        [attr appendAttributedString:[[NSAttributedString alloc]
+            initWithString:self.statusLabelText
+                attributes:@{
+                    NSFontAttributeName: font,
+                    NSForegroundColorAttributeName: status_col,
+                    NSParagraphStyleAttributeName: para,
+                }]];
+        [attr appendAttributedString:[[NSAttributedString alloc]
+            initWithString:@" · current"
+                attributes:@{
+                    NSFontAttributeName: font,
+                    NSForegroundColorAttributeName: cur_col,
+                    NSParagraphStyleAttributeName: para,
+                }]];
+        self.secondary.attributedStringValue = attr;
+    } else if (self.statusLabelText.length > 0) {
+        self.secondary.font = font;
+        self.secondary.stringValue = self.statusLabelText;
+        self.secondary.textColor = emphasized ? NSColor.whiteColor
+            : (self.statusColorValue != nil ? self.statusColorValue : NSColor.secondaryLabelColor);
+    } else if (self.isCurrentEntry) {
+        self.secondary.font = font;
+        self.secondary.stringValue = @"current";
+        self.secondary.textColor = emphasized
+            ? [NSColor.whiteColor colorWithAlphaComponent:0.85]
+            : NSColor.secondaryLabelColor;
+    } else {
+        self.secondary.font = font;
+        self.secondary.stringValue = @"";
+        self.secondary.textColor = NSColor.secondaryLabelColor;
+    }
+}
+
+- (void)setBackgroundStyle:(NSBackgroundStyle)backgroundStyle
+{
+    [super setBackgroundStyle:backgroundStyle];
+    [self updateAppearance];
+}
+
+@end
+
+static NSImage *
+scope_symbol_image(FootSwitcherScope scope)
+{
+    static NSImage *split_img;
+    static NSImage *window_img;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration
+            configurationWithPointSize:11 weight:NSFontWeightRegular];
+
+        NSImage *s = [NSImage imageWithSystemSymbolName:@"rectangle.split.2x1"
+                               accessibilityDescription:nil];
+        if (s != nil) {
+            NSImage *configured = [s imageWithSymbolConfiguration:cfg];
+            split_img = configured != nil ? configured : s;
+            split_img.template = YES;
+        }
+
+        NSImage *w = [NSImage imageWithSystemSymbolName:@"macwindow"
+                               accessibilityDescription:nil];
+        if (w != nil) {
+            NSImage *configured = [w imageWithSymbolConfiguration:cfg];
+            window_img = configured != nil ? configured : w;
+            window_img.template = YES;
+        }
+    });
+
+    switch (scope) {
+    case FootSwitcherScopeSplit:  return split_img;
+    case FootSwitcherScopeWindow: return window_img;
+    default:                      return nil;
+    }
+}
 
 static FootSwitcherCell *
 two_line_cell(NSTableView *table, NSString *identifier, NSTextAlignment alignment)
@@ -591,191 +1290,633 @@ two_line_cell(NSTableView *table, NSString *identifier, NSTextAlignment alignmen
     return cell;
 }
 
-static NSTableCellView *
-glyph_cell(NSTableView *table)
+static FootSwitcherMetaCell *
+meta_cell(NSTableView *table)
 {
-    NSTableCellView *cell = [table makeViewWithIdentifier:@"status" owner:nil];
+    FootSwitcherMetaCell *cell = [table makeViewWithIdentifier:@"meta" owner:nil];
     if (cell != nil)
         return cell;
 
-    cell = [[NSTableCellView alloc] init];
-    cell.identifier = @"status";
+    cell = [[FootSwitcherMetaCell alloc] init];
+    cell.identifier = @"meta";
 
-    NSTextField *label = [NSTextField labelWithString:@""];
-    label.alignment = NSTextAlignmentCenter;
-    label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
-    label.translatesAutoresizingMaskIntoConstraints = NO;
-    [cell addSubview:label];
-    cell.textField = label;
+    NSTextField *tag = [NSTextField labelWithString:@""];
+    tag.alignment = NSTextAlignmentRight;
+    tag.font = [NSFont systemFontOfSize:11.5];
+    tag.textColor = NSColor.secondaryLabelColor;
+    tag.lineBreakMode = NSLineBreakByTruncatingTail;
+    [tag setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                  forOrientation:NSLayoutConstraintOrientationHorizontal];
+    cell.tagLabel = tag;
+
+    NSImageView *icon = [[NSImageView alloc] init];
+    icon.imageScaling = NSImageScaleProportionallyDown;
+    [icon setAccessibilityElement:NO];
+    [icon setContentHuggingPriority:NSLayoutPriorityRequired
+                     forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [icon setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+    cell.scopeIcon = icon;
+
+    NSTextField *key = [NSTextField labelWithString:@""];
+    key.alignment = NSTextAlignmentRight;
+    key.font = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightRegular];
+    key.textColor = NSColor.secondaryLabelColor;
+    [key setContentHuggingPriority:NSLayoutPriorityRequired
+                    forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [key setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                  forOrientation:NSLayoutConstraintOrientationHorizontal];
+    cell.keyLabel = key;
+    cell.textField = key;
+
+    NSStackView *top = [NSStackView stackViewWithViews:@[tag, icon, key]];
+    top.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    top.alignment = NSLayoutAttributeCenterY;
+    top.spacing = 6;
+    top.detachesHiddenViews = YES;
+    top.translatesAutoresizingMaskIntoConstraints = NO;
+    [cell addSubview:top];
+
+    NSTextField *secondary = [NSTextField labelWithString:@""];
+    secondary.alignment = NSTextAlignmentRight;
+    secondary.font = [NSFont systemFontOfSize:11];
+    secondary.lineBreakMode = NSLineBreakByTruncatingTail;
+    secondary.translatesAutoresizingMaskIntoConstraints = NO;
+    [cell addSubview:secondary];
+    cell.secondary = secondary;
 
     [NSLayoutConstraint activateConstraints:@[
-        [label.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor],
-        [label.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor],
-        [label.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+        [icon.widthAnchor constraintEqualToConstant:13],
+        [icon.heightAnchor constraintEqualToConstant:13],
+
+        [top.leadingAnchor constraintGreaterThanOrEqualToAnchor:cell.leadingAnchor],
+        [top.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor],
+        [top.topAnchor constraintEqualToAnchor:cell.topAnchor constant:5],
+
+        [secondary.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor],
+        [secondary.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor],
+        [secondary.bottomAnchor constraintEqualToAnchor:cell.bottomAnchor constant:-5],
     ]];
     return cell;
 }
 
-@interface FootSwitcher : NSObject <NSTableViewDataSource, NSTableViewDelegate,
-                                    NSTextFieldDelegate, NSWindowDelegate>
-@property (nonatomic) FootSwitcherPanel *panel;
-@property (nonatomic) NSTextField *field;
-@property (nonatomic) NSBox *line;
-@property (nonatomic) NSTableView *table;
-@property (nonatomic) NSTableColumn *statusCol;
-@property (nonatomic) BOOL open;
-@property (nonatomic) NSRect frame;
-@property (nonatomic) NSRect visibleBounds;
-@property (nonatomic, weak) NSWindow *window;
+@interface FootSwitcherIconView : NSView
+@property (nonatomic) FootSwitcherIconKind iconKind;
+@property (nonatomic) enum status_state status;
+@property (nonatomic) int progress;
+@property (nonatomic) BOOL emphasized;
+@end
+
+static CGColorSpaceRef
+srgb_color_space(void)
+{
+    static CGColorSpaceRef cs;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    });
+    return cs;
+}
+
+static NSImage *
+icon_sf_symbol(FootSwitcherIconKind kind)
+{
+    if (kind < 0 || kind >= FootSwitcherIconCount)
+        return nil;
+
+    static NSImage *cache[FootSwitcherIconCount];
+    static BOOL loaded[FootSwitcherIconCount];
+    if (loaded[kind])
+        return cache[kind];
+    loaded[kind] = YES;
+
+    NSString *name = nil;
+    CGFloat size = 12.0;
+    NSFontWeight weight = NSFontWeightSemibold;
+    switch (kind) {
+    case FootSwitcherIconAgent:   name = @"sparkles"; break;
+    case FootSwitcherIconEditor:  name = @"chevron.left.forwardslash.chevron.right"; size = 11.0; break;
+    case FootSwitcherIconGit:     name = @"arrow.triangle.branch"; break;
+    case FootSwitcherIconDocker:  name = @"shippingbox.fill"; size = 11.5; break;
+    case FootSwitcherIconK8s:     name = @"circle.hexagongrid.fill"; size = 11.5; break;
+    case FootSwitcherIconMonitor: name = @"waveform.path.ecg"; size = 11.5; break;
+    case FootSwitcherIconBuild:   name = @"hammer.fill"; size = 11.5; break;
+    case FootSwitcherIconRemote:  name = @"server.rack"; size = 11.5; break;
+    default:                      return nil;
+    }
+
+    NSImage *base = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+    if (base == nil)
+        return nil;
+
+    NSColor *tint = [NSColor.whiteColor colorWithAlphaComponent:0.97];
+    NSImageSymbolConfiguration *size_cfg = [NSImageSymbolConfiguration
+        configurationWithPointSize:size weight:weight];
+    NSImageSymbolConfiguration *color_cfg = [NSImageSymbolConfiguration
+        configurationWithPaletteColors:@[tint]];
+    NSImageSymbolConfiguration *cfg = [size_cfg configurationByApplyingConfiguration:color_cfg];
+    NSImage *configured = [base imageWithSymbolConfiguration:cfg];
+    cache[kind] = configured != nil ? configured : base;
+    return cache[kind];
+}
+
+static void
+icon_palette(FootSwitcherIconKind kind, CGFloat top[4], CGFloat bottom[4])
+{
+    /* Subtle top -> bottom sRGB gradients inspired by native macOS app icons */
+    switch (kind) {
+    case FootSwitcherIconClaude:
+        top[0] = 0.87; top[1] = 0.48; top[2] = 0.35; top[3] = 1.0;
+        bottom[0] = 0.74; bottom[1] = 0.35; bottom[2] = 0.22; bottom[3] = 1.0;
+        break;
+    case FootSwitcherIconAntigravity:
+        top[0] = 0.42; top[1] = 0.44; top[2] = 0.96; top[3] = 1.0;
+        bottom[0] = 0.28; bottom[1] = 0.25; bottom[2] = 0.80; bottom[3] = 1.0;
+        break;
+    case FootSwitcherIconGemini:
+        top[0] = 0.32; top[1] = 0.58; top[2] = 0.98; top[3] = 1.0;
+        bottom[0] = 0.16; bottom[1] = 0.38; bottom[2] = 0.88; bottom[3] = 1.0;
+        break;
+    case FootSwitcherIconCodex:
+        top[0] = 0.08; top[1] = 0.68; top[2] = 0.53; top[3] = 1.0;
+        bottom[0] = 0.05; bottom[1] = 0.49; bottom[2] = 0.38; bottom[3] = 1.0;
+        break;
+    case FootSwitcherIconAgent:
+        top[0] = 0.62; top[1] = 0.36; top[2] = 0.87; top[3] = 1.0;
+        bottom[0] = 0.45; bottom[1] = 0.22; bottom[2] = 0.71; bottom[3] = 1.0;
+        break;
+    case FootSwitcherIconEditor:
+        top[0] = 0.19; top[1] = 0.65; top[2] = 0.88; top[3] = 1.0;
+        bottom[0] = 0.10; bottom[1] = 0.47; bottom[2] = 0.72; bottom[3] = 1.0;
+        break;
+    case FootSwitcherIconGit:
+        top[0] = 0.22; top[1] = 0.73; top[2] = 0.44; top[3] = 1.0;
+        bottom[0] = 0.13; bottom[1] = 0.54; bottom[2] = 0.31; bottom[3] = 1.0;
+        break;
+    case FootSwitcherIconDocker:
+        top[0] = 0.18; top[1] = 0.55; top[2] = 0.94; top[3] = 1.0;
+        bottom[0] = 0.11; bottom[1] = 0.38; bottom[2] = 0.77; bottom[3] = 1.0;
+        break;
+    case FootSwitcherIconK8s:
+        top[0] = 0.27; top[1] = 0.46; top[2] = 0.96; top[3] = 1.0;
+        bottom[0] = 0.16; bottom[1] = 0.30; bottom[2] = 0.79; bottom[3] = 1.0;
+        break;
+    case FootSwitcherIconMonitor:
+        top[0] = 0.85; top[1] = 0.30; top[2] = 0.30; top[3] = 1.0;
+        bottom[0] = 0.64; bottom[1] = 0.17; bottom[2] = 0.17; bottom[3] = 1.0;
+        break;
+    case FootSwitcherIconBuild:
+        top[0] = 0.89; top[1] = 0.56; top[2] = 0.14; top[3] = 1.0;
+        bottom[0] = 0.72; bottom[1] = 0.40; bottom[2] = 0.07; bottom[3] = 1.0;
+        break;
+    case FootSwitcherIconRemote:
+        top[0] = 0.36; top[1] = 0.44; top[2] = 0.60; top[3] = 1.0;
+        bottom[0] = 0.24; bottom[1] = 0.30; bottom[2] = 0.44; bottom[3] = 1.0;
+        break;
+    case FootSwitcherIconShell:
+    default:
+        top[0] = 0.24; top[1] = 0.25; top[2] = 0.29; top[3] = 1.0;
+        bottom[0] = 0.18; bottom[1] = 0.19; bottom[2] = 0.22; bottom[3] = 1.0;
+        break;
+    }
+}
+
+static void
+draw_custom_agent_glyph(CGContextRef ctx, FootSwitcherIconKind kind, CGFloat cx, CGFloat cy)
+{
+    CGContextSaveGState(ctx);
+    CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.97);
+    CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.97);
+    CGContextSetLineCap(ctx, kCGLineCapRound);
+    CGContextSetLineJoin(ctx, kCGLineJoinRound);
+
+    switch (kind) {
+    case FootSwitcherIconClaude: {
+        /* 8-ray geometric starburst */
+        CGContextSetLineWidth(ctx, 1.65);
+        for (int i = 0; i < 8; i++) {
+            const CGFloat a = (CGFloat)i * (CGFloat)(M_PI / 4.0);
+            const CGFloat r = (i % 2 == 0) ? 5.8 : 5.1;
+            CGContextMoveToPoint(ctx, cx, cy);
+            CGContextAddLineToPoint(ctx, cx + cos(a) * r, cy + sin(a) * r);
+        }
+        CGContextStrokePath(ctx);
+        CGContextFillEllipseInRect(ctx, CGRectMake(cx - 1.5, cy - 1.5, 3.0, 3.0));
+        break;
+    }
+    case FootSwitcherIconAntigravity: {
+        /* Minimalist prism chevron-A */
+        CGContextSetLineWidth(ctx, 2.0);
+        CGContextMoveToPoint(ctx, cx - 5.2, cy + 5.0);
+        CGContextAddLineToPoint(ctx, cx, cy - 5.4);
+        CGContextAddLineToPoint(ctx, cx + 5.2, cy + 5.0);
+        CGContextStrokePath(ctx);
+
+        CGContextSetLineWidth(ctx, 1.55);
+        CGContextMoveToPoint(ctx, cx - 2.6, cy + 3.2);
+        CGContextAddLineToPoint(ctx, cx, cy - 0.8);
+        CGContextAddLineToPoint(ctx, cx + 2.6, cy + 3.2);
+        CGContextStrokePath(ctx);
+        break;
+    }
+    case FootSwitcherIconGemini: {
+        /* 4-point sparkle star */
+        const CGFloat r = 6.4;
+        CGContextMoveToPoint(ctx, cx, cy - r);
+        CGContextAddQuadCurveToPoint(ctx, cx, cy, cx + r, cy);
+        CGContextAddQuadCurveToPoint(ctx, cx, cy, cx, cy + r);
+        CGContextAddQuadCurveToPoint(ctx, cx, cy, cx - r, cy);
+        CGContextAddQuadCurveToPoint(ctx, cx, cy, cx, cy - r);
+        CGContextClosePath(ctx);
+        CGContextFillPath(ctx);
+        break;
+    }
+    case FootSwitcherIconCodex: {
+        /* Clean 6-segment orbital ring around center node */
+        CGContextSetLineWidth(ctx, 1.6);
+        const CGFloat r = 5.1;
+        for (int i = 0; i < 6; i++) {
+            const CGFloat a0 = (CGFloat)i * (CGFloat)(M_PI / 3.0) + 0.14;
+            const CGFloat a1 = a0 + (CGFloat)(M_PI / 3.0) - 0.34;
+            CGContextAddArc(ctx, cx, cy, r, a0, a1, 0);
+            CGContextStrokePath(ctx);
+        }
+        CGContextFillEllipseInRect(ctx, CGRectMake(cx - 1.6, cy - 1.6, 3.2, 3.2));
+        break;
+    }
+    default:
+        break;
+    }
+    CGContextRestoreGState(ctx);
+}
+
+@implementation FootSwitcherIconView
+
+- (BOOL)isFlipped
+{
+    return YES;
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    self.needsDisplay = YES;
+}
+
+- (void)drawRect:(NSRect)dirtyRect
+{
+    CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+    if (ctx == NULL)
+        return;
+
+    const CGRect sq = CGRectMake(1.0, 3.0, 24.0, 24.0);
+    const CGFloat radius = 6.0;
+    const CGFloat cx = CGRectGetMidX(sq);
+    const CGFloat cy = CGRectGetMidY(sq);
+
+    NSAppearanceName match = [self.effectiveAppearance
+        bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]];
+    const BOOL dark = [match isEqualToString:NSAppearanceNameDarkAqua];
+
+    CGContextBeginTransparencyLayer(ctx, NULL);
+
+    /* 1. Rounded-rect backdrop */
+    CGPathRef sq_path = CGPathCreateWithRoundedRect(sq, radius, radius, NULL);
+    CGContextSaveGState(ctx);
+    CGContextAddPath(ctx, sq_path);
+    CGContextClip(ctx);
+
+    if (self.iconKind == FootSwitcherIconShell) {
+        if (self.emphasized) {
+            CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.22);
+            CGContextFillRect(ctx, sq);
+        } else {
+            CGFloat comps[8];
+            if (dark) {
+                comps[0] = 1.0; comps[1] = 1.0; comps[2] = 1.0; comps[3] = 0.13;
+                comps[4] = 1.0; comps[5] = 1.0; comps[6] = 1.0; comps[7] = 0.08;
+            } else {
+                comps[0] = 0.0; comps[1] = 0.0; comps[2] = 0.0; comps[3] = 0.06;
+                comps[4] = 0.0; comps[5] = 0.0; comps[6] = 0.0; comps[7] = 0.10;
+            }
+            CGGradientRef grad = CGGradientCreateWithColorComponents(srgb_color_space(), comps, NULL, 2);
+            CGContextDrawLinearGradient(ctx, grad,
+                                        CGPointMake(cx, CGRectGetMinY(sq)),
+                                        CGPointMake(cx, CGRectGetMaxY(sq)), 0);
+            CGGradientRelease(grad);
+        }
+    } else {
+        CGFloat top[4], bot[4];
+        icon_palette(self.iconKind, top, bot);
+        CGFloat comps[8] = {
+            top[0], top[1], top[2], top[3],
+            bot[0], bot[1], bot[2], bot[3],
+        };
+        CGGradientRef grad = CGGradientCreateWithColorComponents(srgb_color_space(), comps, NULL, 2);
+        CGContextDrawLinearGradient(ctx, grad,
+                                    CGPointMake(cx, CGRectGetMinY(sq)),
+                                    CGPointMake(cx, CGRectGetMaxY(sq)), 0);
+        CGGradientRelease(grad);
+    }
+    CGContextRestoreGState(ctx);
+
+    /* Subtle inner highlight rim so icons pop crisply against dark, light, and blue selection */
+    CGPathRef rim_path = CGPathCreateWithRoundedRect(CGRectInset(sq, 0.25, 0.25),
+                                                     radius - 0.25, radius - 0.25, NULL);
+    CGContextSaveGState(ctx);
+    CGContextSetLineWidth(ctx, 0.5);
+    if (self.iconKind == FootSwitcherIconShell) {
+        if (self.emphasized)
+            CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.24);
+        else if (dark)
+            CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.11);
+        else
+            CGContextSetRGBStrokeColor(ctx, 0.0, 0.0, 0.0, 0.09);
+    } else {
+        CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, self.emphasized ? 0.30 : 0.17);
+    }
+    CGContextAddPath(ctx, rim_path);
+    CGContextStrokePath(ctx);
+    CGContextRestoreGState(ctx);
+    CGPathRelease(rim_path);
+    CGPathRelease(sq_path);
+
+    /* 2. Centered program/agent glyph */
+    if (self.iconKind == FootSwitcherIconClaude ||
+        self.iconKind == FootSwitcherIconAntigravity ||
+        self.iconKind == FootSwitcherIconGemini ||
+        self.iconKind == FootSwitcherIconCodex)
+    {
+        draw_custom_agent_glyph(ctx, self.iconKind, cx, cy);
+    } else if (self.iconKind == FootSwitcherIconShell) {
+        /* Clean >_ prompt directly inside the rounded rect (no box-in-box) */
+        CGContextSaveGState(ctx);
+        if (self.emphasized)
+            CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.95);
+        else if (dark)
+            CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.72);
+        else
+            CGContextSetRGBStrokeColor(ctx, 0.0, 0.0, 0.0, 0.56);
+        CGContextSetLineWidth(ctx, 1.65);
+        CGContextSetLineCap(ctx, kCGLineCapRound);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+
+        CGContextMoveToPoint(ctx, cx - 4.6, cy - 3.2);
+        CGContextAddLineToPoint(ctx, cx - 0.8, cy);
+        CGContextAddLineToPoint(ctx, cx - 4.6, cy + 3.2);
+        CGContextStrokePath(ctx);
+
+        CGContextMoveToPoint(ctx, cx + 0.8, cy + 3.2);
+        CGContextAddLineToPoint(ctx, cx + 4.8, cy + 3.2);
+        CGContextStrokePath(ctx);
+        CGContextRestoreGState(ctx);
+    } else {
+        NSImage *img = icon_sf_symbol(self.iconKind);
+        if (img != nil) {
+            const NSSize sz = img.size;
+            const CGFloat max_dim = 15.0;
+            const CGFloat scale = (sz.width > max_dim || sz.height > max_dim)
+                ? MIN(max_dim / sz.width, max_dim / sz.height) : 1.0;
+            const CGFloat dw = sz.width * scale;
+            const CGFloat dh = sz.height * scale;
+            [img drawInRect:NSMakeRect(cx - dw / 2.0, cy - dh / 2.0, dw, dh)
+                   fromRect:NSZeroRect
+                  operation:NSCompositingOperationSourceOver
+                   fraction:1.0
+             respectFlipped:YES
+                      hints:nil];
+        }
+    }
+
+    /* 3. Cutout corner badge for active Program Status */
+    if (self.status != STATUS_NONE && self.status != STATUS_IDLE) {
+        const CGFloat bx = 24.5;
+        const CGFloat by = 5.0;
+        const CGFloat br = (self.status == STATUS_BLOCKED || self.status == STATUS_WORKING)
+            ? 4.4 : 4.75;
+        const CGFloat cutout_r = br + 1.45;
+
+        /* Punch true transparent ring out of the rounded-rect corner */
+        CGContextSaveGState(ctx);
+        CGContextSetBlendMode(ctx, kCGBlendModeClear);
+        CGContextFillEllipseInRect(ctx, CGRectMake(bx - cutout_r, by - cutout_r,
+                                                   cutout_r * 2.0, cutout_r * 2.0));
+        CGContextRestoreGState(ctx);
+
+        const CGRect b_rect = CGRectMake(bx - br, by - br, br * 2.0, br * 2.0);
+        CGContextSaveGState(ctx);
+        CGContextSetLineCap(ctx, kCGLineCapRound);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+
+        switch (self.status) {
+        case STATUS_BLOCKED:
+            [NSColor.systemOrangeColor setFill];
+            CGContextFillEllipseInRect(ctx, b_rect);
+            break;
+
+        case STATUS_ERROR:
+            [NSColor.systemRedColor setFill];
+            CGContextFillEllipseInRect(ctx, b_rect);
+            CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.98);
+            CGContextSetLineWidth(ctx, 1.35);
+            CGContextMoveToPoint(ctx, bx - 1.9, by - 1.9);
+            CGContextAddLineToPoint(ctx, bx + 1.9, by + 1.9);
+            CGContextMoveToPoint(ctx, bx + 1.9, by - 1.9);
+            CGContextAddLineToPoint(ctx, bx - 1.9, by + 1.9);
+            CGContextStrokePath(ctx);
+            break;
+
+        case STATUS_DONE:
+            [NSColor.systemGreenColor setFill];
+            CGContextFillEllipseInRect(ctx, b_rect);
+            CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.98);
+            CGContextSetLineWidth(ctx, 1.35);
+            CGContextMoveToPoint(ctx, bx - 2.2, by + 0.1);
+            CGContextAddLineToPoint(ctx, bx - 0.5, by + 1.8);
+            CGContextAddLineToPoint(ctx, bx + 2.3, by - 1.6);
+            CGContextStrokePath(ctx);
+            break;
+
+        case STATUS_WORKING: {
+            if (self.emphasized)
+                CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.28);
+            else if (dark)
+                CGContextSetRGBFillColor(ctx, 0.26, 0.28, 0.33, 0.96);
+            else
+                CGContextSetRGBFillColor(ctx, 0.44, 0.46, 0.52, 0.96);
+            CGContextFillEllipseInRect(ctx, b_rect);
+
+            const CGFloat arc_r = br - 1.75;
+            CGContextSetLineWidth(ctx, 1.35);
+            CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.28);
+            CGContextAddArc(ctx, bx, by, arc_r, 0, (CGFloat)(2.0 * M_PI), 0);
+            CGContextStrokePath(ctx);
+
+            CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.95);
+            const CGFloat start = (CGFloat)(-M_PI_2);
+            const CGFloat frac = self.progress >= 0
+                ? MAX(0.08, MIN((CGFloat)self.progress / 100.0, 1.0)) : 0.65;
+            CGContextAddArc(ctx, bx, by, arc_r, start,
+                            start + (CGFloat)(2.0 * M_PI) * frac, 0);
+            CGContextStrokePath(ctx);
+            break;
+        }
+
+        case STATUS_IDLE:
+        case STATUS_NONE:
+        default:
+            break;
+        }
+        CGContextRestoreGState(ctx);
+    }
+
+    CGContextEndTransparencyLayer(ctx);
+}
+
+@end
+
+@interface FootSwitcherIconCell : NSTableCellView
+@property (nonatomic) FootSwitcherIconView *iconView;
+- (void)updateAppearance;
+@end
+
+@implementation FootSwitcherIconCell
+
+- (void)updateAppearance
+{
+    self.iconView.emphasized = (self.backgroundStyle == NSBackgroundStyleEmphasized);
+    [self.iconView setNeedsDisplay:YES];
+}
+
+- (void)setBackgroundStyle:(NSBackgroundStyle)backgroundStyle
+{
+    [super setBackgroundStyle:backgroundStyle];
+    [self updateAppearance];
+}
+
+@end
+
+static FootSwitcherIconCell *
+icon_cell(NSTableView *table)
+{
+    FootSwitcherIconCell *cell = [table makeViewWithIdentifier:@"icon" owner:nil];
+    if (cell != nil)
+        return cell;
+
+    cell = [[FootSwitcherIconCell alloc] init];
+    cell.identifier = @"icon";
+    [cell setAccessibilityElement:NO];
+
+    FootSwitcherIconView *iv = [[FootSwitcherIconView alloc] init];
+    iv.translatesAutoresizingMaskIntoConstraints = NO;
+    [iv setAccessibilityElement:NO];
+    [cell addSubview:iv];
+    cell.iconView = iv;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [iv.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor],
+        [iv.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+        [iv.widthAnchor constraintEqualToConstant:30],
+        [iv.heightAnchor constraintEqualToConstant:30],
+    ]];
+    return cell;
+}
+
+@interface FootSwitcher : NSObject <FootPickerDelegate>
+@property (nonatomic) FootPicker *picker;
 @property (nonatomic) struct wl_window *sourceWin;
 @property (nonatomic) uint64_t sourceId;
 @property (nonatomic) NSArray<FootTerminalEntry *> *entries;
 @property (nonatomic) NSArray<FootTerminalEntry *> *shown;
-@property (nonatomic) BOOL hasDismissEvent;
-@property (nonatomic) NSInteger dismissEventNumber;
-@property (nonatomic) NSTimeInterval dismissEventTimestamp;
-@property (nonatomic) NSTimeInterval dismissTime;
+@property (nonatomic) NSArray *rows;  /* FootTerminalEntry * or NSNull (window separator) */
+@property (nonatomic) NSMutableDictionary<NSNumber *, FootProcInfo *> *procCache;
 @end
 
 @implementation FootSwitcher
 
-- (void)createPanel
+- (instancetype)init
 {
-    FootSwitcherPanel *panel = [[FootSwitcherPanel alloc]
-        initWithContentRect:NSMakeRect(0, 0, WIDTH, HEADER)
-                  styleMask:NSWindowStyleMaskBorderless
-                    backing:NSBackingStoreBuffered
-                      defer:YES];
-    panel.releasedWhenClosed = NO;
-    panel.hidesOnDeactivate = NO;
-    panel.opaque = NO;
-    panel.backgroundColor = NSColor.clearColor;
-    panel.hasShadow = YES;
-    panel.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary |
-        NSWindowCollectionBehaviorTransient;
-    panel.delegate = self;
-    panel.accessibilityTitle = @"Switch Terminal";
-    __weak FootSwitcher *weak_self = self;
-    panel.onKey = ^BOOL(NSEvent *event) {
-        return [weak_self handleKeyEquivalent:event];
-    };
-    self.panel = panel;
+    self = [super init];
+    if (self == nil)
+        return nil;
 
-    NSVisualEffectView *content = [[NSVisualEffectView alloc] init];
-    content.material = NSVisualEffectMaterialMenu;
-    content.state = NSVisualEffectStateActive;
-    content.wantsLayer = YES;
-    content.layer.cornerRadius = 12;
-    content.layer.masksToBounds = YES;
-    panel.contentView = content;
+    _picker = [[FootPicker alloc] initWithDelegate:self
+                                        panelClass:[FootSwitcherPanel class]
+                                             width:WIDTH
+                                          minWidth:MIN_WIDTH
+                                           maxRows:MAX_ROWS];
+    _picker.accessibilityTitle = @"Switch Terminal";
+    _picker.fieldAccessibilityLabel = @"Filter terminals";
+    _picker.placeholderString = @"Switch terminal by title, folder, host, program or status";
+    return self;
+}
 
-    NSTextField *field = [[NSTextField alloc] init];
-    field.font = [NSFont systemFontOfSize:18];
-    field.bordered = NO;
-    field.drawsBackground = NO;
-    field.focusRingType = NSFocusRingTypeNone;
-    field.delegate = self;
-    field.translatesAutoresizingMaskIntoConstraints = NO;
-    field.placeholderString = @"Switch terminal by title, folder, host, program or status";
-    field.accessibilityLabel = @"Filter terminals";
-    self.field = field;
-
-    NSBox *line = [[NSBox alloc] init];
-    line.boxType = NSBoxSeparator;
-    line.translatesAutoresizingMaskIntoConstraints = NO;
-    self.line = line;
-
-    NSTableView *table = [[NSTableView alloc] init];
-    NSTableColumn *statusCol = [[NSTableColumn alloc] initWithIdentifier:@"status"];
-    statusCol.width = statusCol.minWidth = statusCol.maxWidth = 22;
-    statusCol.resizingMask = NSTableColumnNoResizing;
-    [table addTableColumn:statusCol];
-    self.statusCol = statusCol;
+- (void)picker:(FootPicker *)picker configureTable:(NSTableView *)table
+{
+    NSTableColumn *iconCol = [[NSTableColumn alloc] initWithIdentifier:@"icon"];
+    iconCol.width = iconCol.minWidth = iconCol.maxWidth = 32;
+    iconCol.resizingMask = NSTableColumnNoResizing;
+    [table addTableColumn:iconCol];
 
     NSTableColumn *mainCol = [[NSTableColumn alloc] initWithIdentifier:@"main"];
     mainCol.resizingMask = NSTableColumnAutoresizingMask;
     [table addTableColumn:mainCol];
 
     NSTableColumn *metaCol = [[NSTableColumn alloc] initWithIdentifier:@"meta"];
-    metaCol.width = metaCol.minWidth = metaCol.maxWidth = 148;
+    metaCol.width = metaCol.minWidth = metaCol.maxWidth = 156;
     metaCol.resizingMask = NSTableColumnNoResizing;
     [table addTableColumn:metaCol];
 
-    table.headerView = nil;
-    table.style = NSTableViewStyleInset;
     table.rowHeight = ROW_HEIGHT;
-    table.backgroundColor = NSColor.clearColor;
+    table.intercellSpacing = NSMakeSize(4, 0);
     table.columnAutoresizingStyle = NSTableViewSequentialColumnAutoresizingStyle;
-    table.allowsEmptySelection = NO;
-    table.refusesFirstResponder = YES;
-    table.dataSource = self;
-    table.delegate = self;
-    table.target = self;
-    table.action = @selector(clicked:);
     table.accessibilityLabel = @"Open terminals";
-    self.table = table;
-
-    NSScrollView *scroll = [[NSScrollView alloc] init];
-    scroll.documentView = table;
-    scroll.hasVerticalScroller = YES;
-    scroll.drawsBackground = NO;
-    scroll.translatesAutoresizingMaskIntoConstraints = NO;
-
-    for (NSView *view in @[field, line, scroll])
-        [content addSubview:view];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [field.topAnchor constraintEqualToAnchor:content.topAnchor constant:12],
-        [field.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:18],
-        [field.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-18],
-        [field.heightAnchor constraintEqualToConstant:26],
-
-        [line.topAnchor constraintEqualToAnchor:field.bottomAnchor constant:12],
-        [line.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
-        [line.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
-        [line.heightAnchor constraintEqualToConstant:1],
-
-        [scroll.topAnchor constraintEqualToAnchor:line.bottomAnchor constant:MARGIN],
-        [scroll.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
-        [scroll.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-MARGIN],
-    ]];
 }
 
-- (void)layout
+- (FootTerminalEntry *)selectedEntry
 {
-    const NSInteger rows = MIN(self.shown.count, (NSUInteger)MAX_ROWS);
-    const CGFloat list = rows > 0
-        ? NSMaxY([self.table rectOfRow:rows - 1]) + NSMinY([self.table rectOfRow:0]) : 0;
-    const CGFloat height = HEADER + 2 * MARGIN + list;
-
-    self.line.hidden = rows == 0;
-
-    NSRect frame = self.frame;
-    frame.origin.y = NSMaxY(frame) - height;
-    frame.size.height = height;
-
-    /* Clamp to the active screen's visible frame (borderless panels aren't clamped by AppKit) */
-    const NSRect bounds = self.visibleBounds;
-    if (!NSIsEmptyRect(bounds)) {
-        if (NSMinX(frame) < NSMinX(bounds))
-            frame.origin.x = NSMinX(bounds);
-        if (NSMaxX(frame) > NSMaxX(bounds))
-            frame.origin.x = NSMaxX(bounds) - NSWidth(frame);
-        if (NSMaxY(frame) > NSMaxY(bounds))
-            frame.origin.y = NSMaxY(bounds) - NSHeight(frame);
-        if (NSMinY(frame) < NSMinY(bounds))
-            frame.origin.y = NSMinY(bounds);
-    }
-
-    [self.panel setFrame:frame display:YES];
-    [self.panel invalidateShadow];
+    const NSInteger row = self.picker.table.selectedRow;
+    if (row < 0 || (NSUInteger)row >= self.rows.count)
+        return nil;
+    id item = self.rows[(NSUInteger)row];
+    return [item isKindOfClass:[FootTerminalEntry class]] ? (FootTerminalEntry *)item : nil;
 }
 
-- (void)filterPreservingId:(uint64_t)keepId
+static NSComparisonResult
+compare_structural(FootTerminalEntry *a, FootTerminalEntry *b)
+{
+    /* Quake always goes last so toggling it never shifts regular window shortcuts */
+    if (a.quake != b.quake)
+        return a.quake ? NSOrderedDescending : NSOrderedAscending;
+
+    /* OS windows in stable creation order (not MRU/z-order) */
+    if (a.windowOrder != b.windowOrder)
+        return a.windowOrder < b.windowOrder ? NSOrderedAscending : NSOrderedDescending;
+
+    if (a.windowGroupTieId != b.windowGroupTieId)
+        return a.windowGroupTieId < b.windowGroupTieId ? NSOrderedAscending : NSOrderedDescending;
+
+    if (a.windowGroupKey != b.windowGroupKey)
+        return a.windowGroupKey < b.windowGroupKey ? NSOrderedAscending : NSOrderedDescending;
+
+    /* Tabs left-to-right as shown in the tab bar */
+    if (a.tabIndex != b.tabIndex)
+        return a.tabIndex < b.tabIndex ? NSOrderedAscending : NSOrderedDescending;
+
+    if (a.tabKey != b.tabKey)
+        return a.tabKey < b.tabKey ? NSOrderedAscending : NSOrderedDescending;
+
+    /* Splits in visual split-tree order */
+    if (a.paneIndex != b.paneIndex)
+        return a.paneIndex < b.paneIndex ? NSOrderedAscending : NSOrderedDescending;
+
+    return a.switcherId < b.switcherId ? NSOrderedAscending
+        : a.switcherId > b.switcherId ? NSOrderedDescending : NSOrderedSame;
+}
+
+- (void)filterQuery:(NSString *)typed preservingId:(uint64_t)keepId
 {
     NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
-    NSString *typed = [self.field.stringValue stringByTrimmingCharactersInSet:space];
     NSArray<NSString *> *words = typed.length > 0
         ? [typed componentsSeparatedByCharactersInSet:space] : @[];
 
@@ -807,81 +1948,108 @@ glyph_cell(NSTableView *table)
             const int ub = status_urgency(b.status);
             if (ua != ub)
                 return ua > ub ? NSOrderedAscending : NSOrderedDescending;
-        } else {
-            /* Current terminal always goes last so Cmd+P + Return switches elsewhere */
-            if (a.current != b.current)
-                return a.current ? NSOrderedDescending : NSOrderedAscending;
 
-            /* Unfocused waiting terminals (blocked, error, done) surface above MRU */
-            const int ua = status_urgency(a.status) >= 2 ? status_urgency(a.status) : 0;
-            const int ub = status_urgency(b.status) >= 2 ? status_urgency(b.status) : 0;
-            if (ua != ub)
-                return ua > ub ? NSOrderedAscending : NSOrderedDescending;
+            if (a.focusSerial != b.focusSerial)
+                return a.focusSerial > b.focusSerial ? NSOrderedAscending : NSOrderedDescending;
         }
-
-        if (a.focusSerial != b.focusSerial)
-            return a.focusSerial > b.focusSerial ? NSOrderedAscending : NSOrderedDescending;
-
-        const NSComparisonResult cmp = [a.title localizedCaseInsensitiveCompare:b.title];
-        if (cmp != NSOrderedSame)
-            return cmp;
-        return a.switcherId < b.switcherId ? NSOrderedAscending
-            : a.switcherId > b.switcherId ? NSOrderedDescending : NSOrderedSame;
+        return compare_structural(a, b);
     }];
 
-    self.shown = matched;
+    /* Reset visual grouping markers, then compute split rails and window dividers when unfiltered */
+    for (FootTerminalEntry *e in matched)
+        e.splitPos = FootPickerSplitNone;
 
-    /* Hide status glyph column cleanly when no visible row has an active status */
-    BOOL any_status = NO;
-    for (FootTerminalEntry *e in matched) {
-        if (e.status != STATUS_NONE && e.status != STATUS_IDLE) {
-            any_status = YES;
-            break;
+    if (typed.length == 0) {
+        NSUInteger i = 0;
+        while (i < matched.count) {
+            NSUInteger j = i + 1;
+            while (j < matched.count && matched[j].tabKey == matched[i].tabKey)
+                j++;
+            if (j - i >= 2) {
+                matched[i].splitPos = FootPickerSplitTop;
+                for (NSUInteger k = i + 1; k + 1 < j; k++)
+                    matched[k].splitPos = FootPickerSplitMiddle;
+                matched[j - 1].splitPos = FootPickerSplitBottom;
+            }
+            i = j;
         }
     }
-    if (self.statusCol.hidden != !any_status) {
-        self.statusCol.hidden = !any_status;
-        [self.table sizeToFit];
+
+    NSMutableArray *rows = [NSMutableArray arrayWithCapacity:matched.count + 4];
+    for (NSUInteger i = 0; i < matched.count; i++) {
+        FootTerminalEntry *e = matched[i];
+        if (typed.length == 0 && i > 0) {
+            FootTerminalEntry *prev = matched[i - 1];
+            if (e.quake != prev.quake || e.windowGroupKey != prev.windowGroupKey)
+                [rows addObject:NSNull.null];
+        }
+        e.entryIndex = i;
+        e.tableRow = (NSInteger)rows.count;
+        [rows addObject:e];
     }
 
-    [self.table reloadData];
+    self.shown = matched;
+    self.rows = rows;
+
+    NSInteger sel_row = -1;
     if (matched.count > 0) {
+        BOOL found = NO;
         NSUInteger sel = 0;
         if (keepId != 0) {
             for (NSUInteger i = 0; i < matched.count; i++) {
                 if (matched[i].switcherId == keepId) {
                     sel = i;
+                    found = YES;
                     break;
                 }
             }
         }
-        [self.table selectRowIndexes:[NSIndexSet indexSetWithIndex:sel] byExtendingSelection:NO];
-        [self.table scrollRowToVisible:sel];
+        if (!found && typed.length == 0) {
+            for (NSUInteger i = 0; i < matched.count; i++) {
+                if (matched[i].current) {
+                    sel = i;
+                    break;
+                }
+            }
+        }
+        sel_row = matched[sel].tableRow;
     }
-    [self layout];
+
+    [self.picker reloadSelectingRow:sel_row];
 }
 
-- (void)filter
+- (void)picker:(FootPicker *)picker queryDidChange:(NSString *)query
 {
-    [self filterPreservingId:0];
+    [self filterQuery:query preservingId:0];
+}
+
+- (void)scheduleRefresh
+{
+    if (!self.picker.open)
+        return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                             selector:@selector(refreshLive)
+                                               object:nil];
+    [self performSelector:@selector(refreshLive) withObject:nil afterDelay:0];
 }
 
 - (void)refreshLive
 {
-    if (!self.open)
+    if (!self.picker.open)
         return;
 
-    uint64_t selected_id = 0;
-    const NSInteger row = self.table.selectedRow;
-    if (row >= 0 && (NSUInteger)row < self.shown.count)
-        selected_id = self.shown[row].switcherId;
+    FootTerminalEntry *sel = [self selectedEntry];
+    const uint64_t selected_id = sel != nil ? sel.switcherId : 0;
 
-    self.entries = collect_entries();
+    self.entries = collect_entries(self.procCache);
     if (self.entries.count == 0) {
-        [self closeRestoringFocus:YES];
+        [self.picker closeRestoringFocus:YES];
         return;
     }
-    [self filterPreservingId:selected_id];
+
+    NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    NSString *typed = [self.picker.field.stringValue stringByTrimmingCharactersInSet:space];
+    [self filterQuery:typed preservingId:selected_id];
 }
 
 - (void)show
@@ -890,90 +2058,39 @@ glyph_cell(NSTableView *table)
     if (app_new_keeps_focus())
         return;
 
-    palette_close();
-
-    if (self.panel == nil)
-        [self createPanel];
+    picker_close_active();
 
     NSWindow *window = NSApp.keyWindow != nil ? NSApp.keyWindow : NSApp.mainWindow;
     struct terminal *cur = active_terminal();
     self.sourceWin = cur != NULL ? cur->window : NULL;
     self.sourceId = self.sourceWin != NULL ? switcher_id_of(self.sourceWin) : 0;
-    self.entries = collect_entries();
+    self.procCache = [NSMutableDictionary dictionary];
+    self.entries = collect_entries(self.procCache);
     if (self.entries.count == 0) {
+        self.procCache = nil;
         self.sourceWin = NULL;
         self.sourceId = 0;
         return;
     }
 
-    self.window = window;
-
-    NSScreen *screen = (window != nil && window.screen != nil)
-        ? window.screen : NSScreen.mainScreen;
-    const NSRect vis = screen != nil ? screen.visibleFrame : NSZeroRect;
-    self.visibleBounds = vis;
-
-    NSRect frame;
-    if (window != nil) {
-        const NSRect w = window.frame;
-        frame.size.width = MAX(MIN(WIDTH, NSWidth(w) - 40), 320);
-        frame.origin.x = round(NSMidX(w) - NSWidth(frame) / 2);
-        frame.origin.y = NSMaxY(w) - MIN(80, NSHeight(w) / 4);
-    } else {
-        frame.size.width = WIDTH;
-        frame.origin.x = round(NSMidX(vis) - WIDTH / 2);
-        frame.origin.y = NSMaxY(vis) - round(NSHeight(vis) / 5);
-    }
-    frame.size.height = 0;
-    self.frame = frame;
-
-    /* Sit above both the source window and any visible Quake terminal */
-    NSWindowLevel level = window != nil ? MAX(window.level, NSNormalWindowLevel) : NSNormalWindowLevel;
-    struct terminal *qterm = quake_terminal();
-    if (qterm != NULL && qterm->window != NULL && qterm->window->nswindow != NULL) {
-        NSWindow *qwin = (__bridge NSWindow *)qterm->window->nswindow;
-        if (qwin.isVisible)
-            level = MAX(level, qwin.level + 1);
-    }
-    self.panel.level = level;
-
-    self.open = YES;
-    self.hasDismissEvent = NO;
-    self.dismissTime = 0;
-    self.field.stringValue = @"";
-    [self filter];
-    [self.panel makeKeyAndOrderFront:nil];
-    [self.panel makeFirstResponder:self.field];
-    [self scheduleFilteredAnnouncement];
-}
-
-- (void)closeRestoringFocus:(BOOL)restore
-{
-    if (!self.open)
-        return;
-
-    [NSObject cancelPreviousPerformRequestsWithTarget:self
-                                             selector:@selector(announceFiltered)
-                                               object:nil];
-    self.open = NO;
-    self.entries = self.shown = nil;
-    [self.table reloadData];
-
-    const BOOL was_key = self.panel.keyWindow;
-    [self.panel orderOut:nil];
-    if (restore && was_key && self.window != nil &&
-        self.window.isVisible && !self.window.miniaturized)
-    {
-        [self.window makeKeyWindow];
-    }
-    self.window = nil;
-    self.sourceWin = NULL;
-    self.sourceId = 0;
+    [self.picker openOverWindow:window];
 }
 
 - (void)close
 {
-    [self closeRestoringFocus:YES];
+    [self.picker close];
+}
+
+- (void)pickerDidClose:(FootPicker *)picker
+{
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                             selector:@selector(refreshLive)
+                                               object:nil];
+    self.entries = self.shown = nil;
+    self.rows = nil;
+    self.procCache = nil;
+    self.sourceWin = NULL;
+    self.sourceId = 0;
 }
 
 - (void)focusEntry:(FootTerminalEntry *)entry
@@ -1005,11 +2122,23 @@ glyph_cell(NSTableView *table)
         }
     }
     if (!alive) {
-        self.entries = collect_entries();
-        if (self.entries.count == 0)
-            [self closeRestoringFocus:YES];
-        else
-            [self filter];
+        uint64_t neighbor_id = 0;
+        const NSUInteger idx = [self.shown indexOfObjectIdenticalTo:entry];
+        if (idx != NSNotFound) {
+            if (idx + 1 < self.shown.count)
+                neighbor_id = self.shown[idx + 1].switcherId;
+            else if (idx > 0)
+                neighbor_id = self.shown[idx - 1].switcherId;
+        }
+
+        self.entries = collect_entries(self.procCache);
+        if (self.entries.count == 0) {
+            [self.picker closeRestoringFocus:YES];
+        } else {
+            NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+            NSString *typed = [self.picker.field.stringValue stringByTrimmingCharactersInSet:space];
+            [self filterQuery:typed preservingId:neighbor_id];
+        }
         return;
     }
 
@@ -1026,7 +2155,7 @@ glyph_cell(NSTableView *table)
     switcher_switching = true;
     if (is_quake) {
         quake_show_pane(win);
-        [self closeRestoringFocus:NO];
+        [self.picker closeRestoringFocus:NO];
         switcher_switching = false;
         switcher_note_focus(win);
         status_view_focused(win);
@@ -1042,7 +2171,7 @@ glyph_cell(NSTableView *table)
         [NSApp activate];
     [window makeKeyAndOrderFront:nil];
     [(__bridge FootSplitView *)win->splits focusPane:win];
-    [self closeRestoringFocus:NO];
+    [self.picker closeRestoringFocus:NO];
     switcher_switching = false;
 
     switcher_note_focus(win);
@@ -1054,25 +2183,22 @@ row_digit_for_keycode(unsigned short code)
 {
     static const unsigned short top[] = {
         kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
-        kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9,
+        kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0,
     };
     static const unsigned short pad[] = {
         kVK_ANSI_Keypad1, kVK_ANSI_Keypad2, kVK_ANSI_Keypad3,
         kVK_ANSI_Keypad4, kVK_ANSI_Keypad5, kVK_ANSI_Keypad6,
-        kVK_ANSI_Keypad7, kVK_ANSI_Keypad8, kVK_ANSI_Keypad9,
+        kVK_ANSI_Keypad7, kVK_ANSI_Keypad8, kVK_ANSI_Keypad9, kVK_ANSI_Keypad0,
     };
-    for (int i = 0; i < 9; i++) {
+    for (int i = 0; i < 10; i++) {
         if (code == top[i] || code == pad[i])
             return i + 1;
     }
     return 0;
 }
 
-- (BOOL)handleKeyEquivalent:(NSEvent *)event
+- (BOOL)picker:(FootPicker *)picker handleKeyEquivalent:(NSEvent *)event
 {
-    if (!self.open)
-        return NO;
-
     /* Mask only Shift/Ctrl/Opt/Cmd so Caps Lock and NumPad work cleanly */
     const NSEventModifierFlags mods = event.modifierFlags &
         (NSEventModifierFlagCommand | NSEventModifierFlagShift |
@@ -1081,45 +2207,34 @@ row_digit_for_keycode(unsigned short code)
     if (mods != NSEventModifierFlagCommand || digit == 0)
         return NO;
 
-    NSTextView *editor = (NSTextView *)[self.panel fieldEditor:NO forObject:self.field];
+    NSTextView *editor = (NSTextView *)[picker.panel fieldEditor:NO forObject:picker.field];
     if (editor.hasMarkedText || (NSUInteger)digit > self.shown.count) {
         NSBeep();
-        return YES;  /* Never leak Cmd+1..9 through to the menu bar while open */
+        return YES;  /* Never leak Cmd+1..9/0 through to the menu bar while open */
     }
     [self focusEntry:self.shown[(NSUInteger)(digit - 1)]];
     return YES;
 }
 
-- (void)focusSelected
+- (void)picker:(FootPicker *)picker didConfirmRow:(NSInteger)row
 {
-    const NSInteger row = self.table.selectedRow;
-    if (row >= 0 && (NSUInteger)row < self.shown.count)
-        [self focusEntry:self.shown[row]];
-}
-
-- (void)clicked:(id)sender
-{
-    const NSInteger row = self.table.clickedRow;
-    if (row >= 0 && (NSUInteger)row < self.shown.count)
-        [self focusEntry:self.shown[row]];
-}
-
-- (void)announceSelectionWithCount:(BOOL)withCount priority:(NSAccessibilityPriorityLevel)priority
-{
-    if (!self.open || !NSWorkspace.sharedWorkspace.isVoiceOverEnabled)
-        return;
-
-    const NSUInteger count = self.shown.count;
-    if (count == 0) {
-        accessibility_announce(@"No matching terminals", priority);
-        return;
+    if (row >= 0 && (NSUInteger)row < self.rows.count) {
+        id item = self.rows[(NSUInteger)row];
+        if ([item isKindOfClass:[FootTerminalEntry class]])
+            [self focusEntry:(FootTerminalEntry *)item];
     }
+}
 
-    const NSInteger row = self.table.selectedRow;
-    if (row < 0 || (NSUInteger)row >= count)
-        return;
+- (NSString *)picker:(FootPicker *)picker announcementWithCount:(BOOL)withCount
+{
+    const NSUInteger count = self.shown.count;
+    if (count == 0)
+        return @"No matching terminals";
 
-    FootTerminalEntry *e = self.shown[(NSUInteger)row];
+    FootTerminalEntry *e = [self selectedEntry];
+    if (e == nil)
+        return nil;
+
     NSMutableArray<NSString *> *parts = [NSMutableArray array];
     if (e.title.length > 0)
         [parts addObject:e.title];
@@ -1131,110 +2246,62 @@ row_digit_for_keycode(unsigned short code)
         [parts addObject:@"Quake"];
     if (e.subtitle.length > 0)
         [parts addObject:e.subtitle];
+    if (e.scope == FootSwitcherScopeSplit)
+        [parts addObject:@"split in current tab"];
+    else if (e.scope == FootSwitcherScopeWindow)
+        [parts addObject:@"other window"];
     if (e.current)
         [parts addObject:@"current"];
     if (withCount) {
         [parts addObject:[NSString stringWithFormat:@"%lu %@",
                           (unsigned long)count, count == 1 ? @"terminal" : @"terminals"]];
     }
-    accessibility_announce([parts componentsJoinedByString:@", "], priority);
+    return [parts componentsJoinedByString:@", "];
 }
 
-- (void)announceFiltered
+- (NSInteger)numberOfRowsInPicker:(FootPicker *)picker
 {
-    [self announceSelectionWithCount:YES priority:NSAccessibilityPriorityMedium];
+    return (NSInteger)self.rows.count;
 }
 
-- (void)scheduleFilteredAnnouncement
+- (BOOL)picker:(FootPicker *)picker isSeparatorRow:(NSInteger)row
 {
-    [NSObject cancelPreviousPerformRequestsWithTarget:self
-                                             selector:@selector(announceFiltered)
-                                               object:nil];
-    if (NSWorkspace.sharedWorkspace.isVoiceOverEnabled) {
-        [self performSelector:@selector(announceFiltered)
-                   withObject:nil
-                   afterDelay:0.15];
+    return row >= 0 && (NSUInteger)row < self.rows.count &&
+        [self.rows[(NSUInteger)row] isKindOfClass:[NSNull class]];
+}
+
+- (FootPickerSplitPos)picker:(FootPicker *)picker splitPositionForRow:(NSInteger)row
+{
+    if (row >= 0 && (NSUInteger)row < self.rows.count) {
+        id item = self.rows[(NSUInteger)row];
+        if ([item isKindOfClass:[FootTerminalEntry class]])
+            return ((FootTerminalEntry *)item).splitPos;
     }
+    return FootPickerSplitNone;
 }
 
-- (void)select:(NSInteger)row
+- (NSView *)picker:(FootPicker *)picker
+viewForTableColumn:(NSTableColumn *)column
+               row:(NSInteger)row
 {
-    const NSInteger count = self.shown.count;
-    if (count == 0)
-        return;
+    if (row < 0 || (NSUInteger)row >= self.rows.count)
+        return nil;
+    id item = self.rows[(NSUInteger)row];
+    if (![item isKindOfClass:[FootTerminalEntry class]])
+        return nil;
+    FootTerminalEntry *e = item;
 
-    [NSObject cancelPreviousPerformRequestsWithTarget:self
-                                             selector:@selector(announceFiltered)
-                                               object:nil];
-    row = MAX(0, MIN(row, count - 1));
-    [self.table selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
-    [self.table scrollRowToVisible:row];
-    [self announceSelectionWithCount:NO priority:NSAccessibilityPriorityHigh];
-}
-
-- (void)controlTextDidChange:(NSNotification *)notification
-{
-    [self filter];
-    [self scheduleFilteredAnnouncement];
-}
-
-- (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)selector
-{
-    if (selector == @selector(moveUp:))
-        [self select:self.table.selectedRow - 1];
-    else if (selector == @selector(moveDown:))
-        [self select:self.table.selectedRow + 1];
-    else if (selector == @selector(scrollPageUp:) || selector == @selector(pageUp:))
-        [self select:self.table.selectedRow - MAX_ROWS];
-    else if (selector == @selector(scrollPageDown:) || selector == @selector(pageDown:))
-        [self select:self.table.selectedRow + MAX_ROWS];
-    else if (selector == @selector(insertNewline:) ||
-             selector == @selector(insertNewlineIgnoringFieldEditor:))
-        [self focusSelected];
-    else if (selector == @selector(cancelOperation:))
-        [self close];
-    else
-        return NO;
-    return YES;
-}
-
-- (void)windowDidResignKey:(NSNotification *)notification
-{
-    if (!self.open)
-        return;
-
-    NSEvent *event = NSApp.currentEvent;
-    if (event != nil && event.type == NSEventTypeLeftMouseDown) {
-        self.dismissEventNumber = event.eventNumber;
-        self.dismissEventTimestamp = event.timestamp;
-        self.hasDismissEvent = YES;
-    } else {
-        self.hasDismissEvent = NO;
-    }
-    self.dismissTime = NSProcessInfo.processInfo.systemUptime;
-    [self close];
-}
-
-- (NSInteger)numberOfRowsInTableView:(NSTableView *)table
-{
-    return self.shown.count;
-}
-
-- (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row
-{
-    FootTerminalEntry *e = self.shown[row];
-
-    if ([column.identifier isEqualToString:@"status"]) {
-        NSTableCellView *cell = glyph_cell(table);
-        cell.textField.stringValue = status_glyph(e.status, e.progress);
-        cell.textField.textColor = status_color(e.status);
-        /* Status text is read in the meta column; hide raw geometric glyph from VoiceOver */
-        [cell.textField setAccessibilityElement:NO];
+    if ([column.identifier isEqualToString:@"icon"]) {
+        FootSwitcherIconCell *cell = icon_cell(picker.table);
+        cell.iconView.iconKind = e.iconKind;
+        cell.iconView.status = e.status;
+        cell.iconView.progress = e.progress;
+        [cell updateAppearance];
         return cell;
     }
 
     if ([column.identifier isEqualToString:@"main"]) {
-        FootSwitcherCell *cell = two_line_cell(table, @"main", NSTextAlignmentNatural);
+        FootSwitcherCell *cell = two_line_cell(picker.table, @"main", NSTextAlignmentNatural);
         cell.primary.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
         cell.primary.textColor = NSColor.labelColor;
         cell.primary.stringValue = e.title;
@@ -1245,29 +2312,42 @@ row_digit_for_keycode(unsigned short code)
         return cell;
     }
 
-    FootSwitcherCell *cell = two_line_cell(table, @"meta", NSTextAlignmentRight);
-    cell.primary.font = [NSFont systemFontOfSize:11.5];
-    cell.primary.textColor = NSColor.secondaryLabelColor;
-
-    NSString *row_key = row < 9
-        ? [NSString stringWithFormat:@"⌘%ld", (long)(row + 1)] : @"";
+    FootSwitcherMetaCell *cell = meta_cell(picker.table);
     NSString *tag = e.hostBadge.length > 0 ? e.hostBadge : e.quake ? @"Quake" : @"";
-    if (tag.length > 0 && row_key.length > 0)
-        cell.primary.stringValue = [NSString stringWithFormat:@"%@  %@", tag, row_key];
-    else
-        cell.primary.stringValue = tag.length > 0 ? tag : row_key;
+    cell.tagLabel.stringValue = tag;
+    cell.tagLabel.hidden = tag.length == 0;
 
-    cell.secondary.font = [NSFont systemFontOfSize:11];
-    if (e.statusLabel.length > 0) {
-        cell.secondary.stringValue = e.statusLabel;
-        cell.secondary.textColor = status_color(e.status);
-    } else if (e.current) {
-        cell.secondary.stringValue = @"current";
-        cell.secondary.textColor = NSColor.tertiaryLabelColor;
-    } else {
-        cell.secondary.stringValue = @"";
-        cell.secondary.textColor = NSColor.secondaryLabelColor;
-    }
+    NSImage *icon = scope_symbol_image(e.scope);
+    cell.scopeIcon.image = icon;
+    cell.scopeIcon.hidden = (icon == nil);
+    NSString *scope_desc = e.scope == FootSwitcherScopeSplit ? @"Split in current tab"
+        : e.scope == FootSwitcherScopeWindow ? @"Other window" : nil;
+    cell.scopeIcon.toolTip = scope_desc;
+
+    const NSUInteger idx = e.entryIndex;
+    NSString *row_key = idx < 9
+        ? [NSString stringWithFormat:@"⌘%lu", (unsigned long)(idx + 1)]
+        : idx == 9 ? @"⌘0" : @"";
+    cell.keyLabel.stringValue = row_key;
+    cell.keyLabel.hidden = row_key.length == 0;
+
+    cell.statusLabelText = e.statusLabel;
+    cell.statusColorValue = status_color(e.status);
+    cell.isCurrentEntry = e.current;
+    [cell updateAppearance];
+
+    NSMutableArray<NSString *> *ax = [NSMutableArray array];
+    if (tag.length > 0)
+        [ax addObject:tag];
+    if (scope_desc != nil)
+        [ax addObject:scope_desc];
+    if (row_key.length > 0)
+        [ax addObject:row_key];
+    if (e.statusLabel.length > 0)
+        [ax addObject:e.statusLabel];
+    if (e.current)
+        [ax addObject:@"current"];
+    cell.accessibilityLabel = [ax componentsJoinedByString:@", "];
     return cell;
 }
 
@@ -1275,6 +2355,15 @@ row_digit_for_keycode(unsigned short code)
 
 static FootSwitcher *switcher;
 static uint64_t focus_counter;
+
+void
+switcher_warmup(void)
+{
+    if (switcher == nil)
+        switcher = [[FootSwitcher alloc] init];
+    [switcher.picker warmUp];
+    (void)scope_symbol_image(FootSwitcherScopeSplit);
+}
 
 void
 switcher_note_focus(struct wl_window *win)
@@ -1289,7 +2378,7 @@ switcher_toggle(void)
     if (switcher == nil)
         switcher = [[FootSwitcher alloc] init];
 
-    if (switcher.open)
+    if (switcher.picker.open)
         [switcher close];
     else
         [switcher show];
@@ -1298,40 +2387,25 @@ switcher_toggle(void)
 void
 switcher_close(void)
 {
-    if (switcher != nil && switcher.open)
+    if (switcher != nil && switcher.picker.open)
         [switcher close];
 }
 
 bool
 switcher_is_open(void)
 {
-    return switcher != nil && switcher.open;
+    return switcher != nil && switcher.picker.open;
 }
 
 bool
 switcher_dismissed_by_event(NSEvent *event)
 {
-    if (switcher == nil || event == nil)
-        return false;
-
-    bool matched = false;
-    if (switcher.hasDismissEvent) {
-        matched = event.eventNumber == switcher.dismissEventNumber &&
-                  event.timestamp == switcher.dismissEventTimestamp;
-    } else if (switcher.dismissTime > 0) {
-        matched = NSProcessInfo.processInfo.systemUptime - switcher.dismissTime < 0.08;
-    }
-
-    if (matched) {
-        switcher.hasDismissEvent = NO;
-        switcher.dismissTime = 0;
-    }
-    return matched;
+    return switcher != nil && [switcher.picker dismissedByEvent:event];
 }
 
 void
 switcher_refresh(void)
 {
-    if (switcher != nil && switcher.open)
-        [switcher refreshLive];
+    if (switcher != nil && switcher.picker.open)
+        [switcher scheduleRefresh];
 }

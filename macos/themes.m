@@ -68,13 +68,19 @@ static NSString *
 themes_dir(void)
 {
     NSBundle *bundle = [NSBundle mainBundle];
+    NSFileManager *fm = [[NSFileManager alloc] init];
+    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+    if (bundle.resourcePath != nil)
+        [candidates addObject:[bundle.resourcePath stringByAppendingPathComponent:@"themes"]];
     NSString *exe_dir = bundle.executablePath.stringByDeletingLastPathComponent;
+    if (exe_dir != nil) {
+        [candidates addObject:
+            [exe_dir stringByAppendingPathComponent:@"Shoe.app/Contents/Resources/themes"]];
+    }
 
-    for (NSString *dir in @[[bundle.resourcePath stringByAppendingPathComponent:@"themes"],
-                            [exe_dir stringByAppendingPathComponent:@"Shoe.app/Contents/Resources/themes"]])
-    {
+    for (NSString *dir in candidates) {
         BOOL is_dir = NO;
-        if ([[NSFileManager defaultManager] fileExistsAtPath:dir isDirectory:&is_dir] && is_dir)
+        if ([fm fileExistsAtPath:dir isDirectory:&is_dir] && is_dir)
             return dir;
     }
 
@@ -110,32 +116,33 @@ static NSArray<FootTheme *> *
 bundled_themes(void)
 {
     static NSArray<FootTheme *> *themes = nil;
-    if (themes != nil)
-        return themes;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *dir = themes_dir();
+        NSFileManager *fm = [[NSFileManager alloc] init];
+        NSArray<NSString *> *names = dir != nil
+            ? [fm contentsOfDirectoryAtPath:dir error:nil]
+            : nil;
 
-    NSString *dir = themes_dir();
-    NSArray<NSString *> *names = dir != nil
-        ? [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil]
-        : nil;
+        NSMutableArray<FootTheme *> *list = [NSMutableArray array];
+        for (NSString *name in [names sortedArrayUsingSelector:@selector(localizedStandardCompare:)]) {
+            BOOL dark, light;
+            if ([name hasPrefix:@"."] ||
+                !theme_sections([dir stringByAppendingPathComponent:name], &dark, &light) ||
+                (!dark && !light))
+            {
+                continue;
+            }
 
-    NSMutableArray<FootTheme *> *list = [NSMutableArray array];
-    for (NSString *name in [names sortedArrayUsingSelector:@selector(localizedStandardCompare:)]) {
-        BOOL dark, light;
-        if ([name hasPrefix:@"."] ||
-            !theme_sections([dir stringByAppendingPathComponent:name], &dark, &light) ||
-            (!dark && !light))
-        {
-            continue;
+            FootTheme *theme = [[FootTheme alloc] init];
+            theme.name = name;
+            theme.dark = dark;
+            theme.light = light;
+            [list addObject:theme];
         }
 
-        FootTheme *theme = [[FootTheme alloc] init];
-        theme.name = name;
-        theme.dark = dark;
-        theme.light = light;
-        [list addObject:theme];
-    }
-
-    themes = list;
+        themes = list;
+    });
     return themes;
 }
 
@@ -440,4 +447,10 @@ themes_menu_item(void)
     item.submenu = menu;
     item.tag = MENU_TAG_TITLES;  /* The palette says which are dark ("Theme: Dark: nord") */
     return item;
+}
+
+void
+themes_warmup(void)
+{
+    (void)bundled_themes();
 }

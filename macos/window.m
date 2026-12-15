@@ -635,6 +635,7 @@ wayl_win_init(struct terminal *term, const char *token)
 
     struct wl_window *win = xcalloc(1, sizeof(*win));
     win->term = term;
+    win->switcher_id = switcher_next_id();
     win->csd_mode = CSD_NO;
     win->csd.move_timeout_fd = -1;
     win->resize_timeout_fd = -1;
@@ -655,6 +656,34 @@ wayl_win_init(struct terminal *term, const char *token)
     struct wl_window *split_parent = app_new_split_parent(&split_dir);
     if (split_parent != NULL && (win->quake || split_parent->quake || split_parent->splits == NULL))
         split_parent = NULL;
+
+    /*
+     * Stable OS-window creation order for Switch Terminal (macos/switcher.m):
+     * splits and new tabs inherit their window group's earliest order so
+     * closing the first tab or AppKit recreating an NSWindowTabGroup never
+     * shifts a window's Cmd+1..Cmd+0 slot.
+     */
+    NSWindow *tab_parent = app_new_tab_parent();
+    if (split_parent != NULL && split_parent->window_order != 0) {
+        win->window_order = split_parent->window_order;
+    } else if (tab_parent != nil) {
+        uint64_t order = 0;
+        NSArray<NSWindow *> *tabs = tab_parent.tabbedWindows.count > 0
+            ? tab_parent.tabbedWindows : @[tab_parent];
+        for (NSWindow *w in tabs) {
+            if ([w.contentView isKindOfClass:[FootSplitView class]]) {
+                struct wl_window *focused = ((FootSplitView *)w.contentView).focused;
+                if (focused != NULL && focused->window_order != 0 &&
+                    (order == 0 || focused->window_order < order))
+                {
+                    order = focused->window_order;
+                }
+            }
+        }
+        win->window_order = order != 0 ? order : win->switcher_id;
+    } else {
+        win->window_order = win->switcher_id;
+    }
 
     FootView *view;
 
@@ -727,7 +756,7 @@ wayl_win_init(struct terminal *term, const char *token)
      * common modes, like FDM events (see wayl_init()).
      */
     __weak FootView *weak_view = view;
-    __weak NSWindow *weak_parent = app_new_tab_parent();
+    __weak NSWindow *weak_parent = tab_parent;
     const bool split = split_parent != NULL;
     CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
         FootView *v = weak_view;

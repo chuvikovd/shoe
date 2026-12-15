@@ -436,6 +436,7 @@ shoe = executable(
   'agents.m', 'agents-install.c', 'agents-install.h', agents_files,
   'hints.c', 'hints.h',
   'connections.m',
+  'picker.m', 'picker.h',
   'palette.m',
   'switcher.m',
   'ports.m', 'ports.h',

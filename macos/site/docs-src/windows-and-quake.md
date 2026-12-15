@@ -32,9 +32,9 @@ Split animations are enabled by default and can be toggled with `macos-split-ani
 
 Press <kbd>⌘P</kbd> (**Window › Switch Terminal**) to fuzzy-search and jump to any open window, tab, split, SSH Remote session, or the Quake terminal.
 
-- **Matches everything at once:** Type part of a title, working directory, remote host name, running program, or status (`blocked`, `waiting`, `working`, `done`, `error`). Multi-word and fuzzy queries like `build claude` or `gmml` work out of the box.
-- **Urgent terminals first:** With an empty search field, terminals waiting for input, finished, or failed appear at the top with their status badge and message.
-- **Instant toggle & direct shortcuts:** When nothing is waiting, terminals are ordered by most recently used so <kbd>⌘P</kbd> followed by <kbd>↩</kbd> bounces directly back to your previous pane. Press <kbd>⌘1</kbd>–<kbd>⌘9</kbd> while the switcher is open to jump straight to any visible row.
+- **Matches everything at once:** Type part of a title, working directory, remote host name, running program, or status (`blocked`, `waiting`, `working`, `done`, `error`). Multi-word and fuzzy queries like `build claude` or `gmml` select the best match immediately.
+- **Stable order & muscle memory:** With an empty search field, terminals stay in a fixed structural order (windows in creation order, tabs left-to-right, splits in visual order, with Quake last) so <kbd>⌘1</kbd>–<kbd>⌘9</kbd> and <kbd>⌘0</kbd> never jump around as you switch or as statuses change.
+- **Instant orientation & quiet visual hierarchy:** Opening <kbd>⌘P</kbd> highlights your current terminal in place (with wrap-around <kbd>↑</kbd>/<kbd>↓</kbd> navigation). Distinct program and AI-agent icons (with corner status badges for `blocked`, `error`, `done`, and `working`) let you scan running tools at a glance, multi-split tabs are grouped with a subtle vertical rail, separate OS windows are divided by a hairline, and minimal icons distinguish a same-tab split refocus from switching to another window.
 
 ![Fuzzy Terminal Switcher (Cmd+P) with waiting and error tabs and the titlebar status dot](../../switcher.webp)
 

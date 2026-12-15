@@ -589,7 +589,7 @@ quake_window_resigned_key(struct wl_window *win)
 
     /* E.g. an alert, the command palette, or the terminal switcher */
     if (((__bridge NSWindow *)win->nswindow).attachedSheet != nil ||
-        palette_is_open() || switcher_is_open())
+        picker_is_open())
     {
         return;
     }

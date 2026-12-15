@@ -1,7 +1,10 @@
 #import "app.h"
 
+#import <CoreText/CoreText.h>
+
 #include <ctype.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdlib.h>
 
 #define LOG_MODULE "settings"
@@ -336,37 +339,67 @@ escaped_family(NSString *family)
 static NSArray<NSString *> *
 fixed_pitch_families(void)
 {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     static NSArray<NSString *> *families = nil;
+    static uint64_t generation = 0;
     static dispatch_once_t once;
 
     /* Fonts were installed, or removed */
     dispatch_once(&once, ^{
         [[NSNotificationCenter defaultCenter]
             addObserverForName:NSFontSetChangedNotification object:nil queue:nil
-                    usingBlock:^(NSNotification *n) { families = nil; }];
+                    usingBlock:^(NSNotification *n) {
+            pthread_mutex_lock(&lock);
+            families = nil;
+            generation++;
+            pthread_mutex_unlock(&lock);
+        }];
     });
 
-    if (families != nil)
-        return families;
+    pthread_mutex_lock(&lock);
+    NSArray<NSString *> *cached = families;
+    const uint64_t gen = generation;
+    pthread_mutex_unlock(&lock);
+    if (cached != nil)
+        return cached;
 
-    NSFontManager *manager = NSFontManager.sharedFontManager;
-    NSMutableArray<NSString *> *list = [NSMutableArray array];
-
-    for (NSString *family in manager.availableFontFamilies) {
-        if ([family hasPrefix:@"."])
-            continue;
-
-        /* Name, style, weight, traits */
-        for (NSArray *member in [manager availableMembersOfFontFamily:family]) {
-            if (member.count > 3 && ([member[3] unsignedIntegerValue] & NSFixedPitchFontMask)) {
-                [list addObject:family];
-                break;
+    /* Run CoreText enumeration outside the lock to avoid blocking the main thread */
+    NSMutableSet<NSString *> *set = [NSMutableSet set];
+    NSDictionary *traits = @{(id)kCTFontSymbolicTrait: @(kCTFontTraitMonoSpace)};
+    CTFontDescriptorRef desc = CTFontDescriptorCreateWithAttributes(
+        (__bridge CFDictionaryRef)@{(id)kCTFontTraitsAttribute: traits});
+    if (desc != NULL) {
+        CFArrayRef descs = CFArrayCreate(NULL, (const void **)&desc, 1, &kCFTypeArrayCallBacks);
+        CFRelease(desc);
+        if (descs != NULL) {
+            CTFontCollectionRef col = CTFontCollectionCreateWithFontDescriptors(descs, NULL);
+            CFRelease(descs);
+            if (col != NULL) {
+                CFArrayRef matched = CTFontCollectionCreateMatchingFontDescriptors(col);
+                CFRelease(col);
+                if (matched != NULL) {
+                    const CFIndex n = CFArrayGetCount(matched);
+                    for (CFIndex i = 0; i < n; i++) {
+                        CTFontDescriptorRef d = CFArrayGetValueAtIndex(matched, i);
+                        NSString *family = CFBridgingRelease(
+                            CTFontDescriptorCopyAttribute(d, kCTFontFamilyNameAttribute));
+                        if (family != nil && ![family hasPrefix:@"."])
+                            [set addObject:family];
+                    }
+                    CFRelease(matched);
+                }
             }
         }
     }
 
-    families = [list sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
-    return families;
+    NSArray<NSString *> *list =
+        [set.allObjects sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+    pthread_mutex_lock(&lock);
+    if (generation == gen && families == nil)
+        families = list;
+    cached = families != nil ? families : list;
+    pthread_mutex_unlock(&lock);
+    return cached;
 }
 
 /* The first family of font= ("monospace": the default, SF Mono) */
@@ -659,6 +692,12 @@ settings_menu_item(void)
     item.submenu = menu;
     item.tag = MENU_TAG_PATH;
     return item;
+}
+
+void
+settings_warmup(void)
+{
+    (void)fixed_pitch_families();
 }
 
 void

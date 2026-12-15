@@ -32,6 +32,7 @@
  */
 
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 
 #include <objc/runtime.h>
 #include <stdio.h>
@@ -256,46 +257,146 @@ palette(NSString *text, BOOL open)
 }
 
 static void
-switcher(NSString *text)
+palette_edit_test(void)
 {
-    [NSApp tryToPerform:NSSelectorFromString(@"showTerminalSwitcher:") with:nil];
+    [NSApp tryToPerform:NSSelectorFromString(@"showCommandPalette:") with:nil];
 
+    NSWindow *panel = nil;
     for (NSWindow *window in NSApp.windows) {
-        if (!window.isVisible ||
-            ![NSStringFromClass([window class]) isEqualToString:@"FootSwitcherPanel"])
+        if (window.isVisible &&
+            [NSStringFromClass([window class]) isEqualToString:@"FootPalettePanel"])
         {
-            continue;
-        }
-
-        for (NSView *view in window.contentView.subviews) {
-            if (![view isKindOfClass:[NSTextField class]])
-                continue;
-
-            NSTextField *field = (NSTextField *)view;
-            id<NSTextFieldDelegate> delegate = field.delegate;
-            field.stringValue = text;
-            [delegate controlTextDidChange:
-                [NSNotification notificationWithName:NSControlTextDidChangeNotification object:field]];
-            [delegate control:field textView:(NSTextView *)field.currentEditor
-                doCommandBySelector:@selector(insertNewline:)];
-            return;
+            panel = window;
+            break;
         }
     }
-
-    fprintf(stderr, "smoke-driver: no terminal switcher\n");
-}
-
-static NSView *
-find_class_view(NSView *view, NSString *name)
-{
-    if ([NSStringFromClass([view class]) isEqualToString:name])
-        return view;
-    for (NSView *sub in view.subviews) {
-        NSView *found = find_class_view(sub, name);
-        if (found != nil)
-            return found;
+    if (panel == nil) {
+        write_json(@"palette_edit", @{@"error": @"no FootPalettePanel"});
+        return;
     }
-    return nil;
+
+    NSTextField *field = nil;
+    for (NSView *view in panel.contentView.subviews) {
+        if ([view isKindOfClass:[NSTextField class]]) {
+            field = (NSTextField *)view;
+            break;
+        }
+    }
+    if (field == nil) {
+        write_json(@"palette_edit", @{@"error": @"no field"});
+        return;
+    }
+
+    NSTextView *editor = (NSTextView *)[panel fieldEditor:YES forObject:field];
+    [panel makeFirstResponder:field];
+    editor = (NSTextView *)panel.firstResponder;
+
+    /* 1. Empty-results panel collapses cleanly to header height (51 pt) */
+    [editor setString:@"zzzz-no-match-zzzz"];
+    [field.delegate controlTextDidChange:
+        [NSNotification notificationWithName:NSControlTextDidChangeNotification object:field]];
+    const CGFloat empty_height = NSHeight(panel.frame);
+
+    /* 2. Cmd+A selects all text (ASCII and non-Latin keyCode fallback) */
+    [editor setString:@"hello world"];
+    [editor setSelectedRange:NSMakeRange(11, 0)];
+    NSEvent *cmd_a = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                      location:NSZeroPoint
+                                 modifierFlags:NSEventModifierFlagCommand
+                                     timestamp:NSProcessInfo.processInfo.systemUptime
+                                  windowNumber:panel.windowNumber
+                                       context:nil
+                                    characters:@"a"
+                   charactersIgnoringModifiers:@"a"
+                                     isARepeat:NO
+                                       keyCode:kVK_ANSI_A];
+    const BOOL handled_a = [panel performKeyEquivalent:cmd_a];
+    const NSRange range_a = editor.selectedRange;
+
+    [editor setSelectedRange:NSMakeRange(11, 0)];
+    NSEvent *cmd_cyr_a = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                          location:NSZeroPoint
+                                     modifierFlags:NSEventModifierFlagCommand
+                                         timestamp:NSProcessInfo.processInfo.systemUptime
+                                      windowNumber:panel.windowNumber
+                                           context:nil
+                                        characters:@"ф"
+                       charactersIgnoringModifiers:@"ф"
+                                         isARepeat:NO
+                                           keyCode:kVK_ANSI_A];
+    const BOOL handled_cyr_a = [panel performKeyEquivalent:cmd_cyr_a];
+    const NSRange range_cyr_a = editor.selectedRange;
+
+    /* 3. Option+Left jumps left by one word (11 -> 6) */
+    [editor setSelectedRange:NSMakeRange(11, 0)];
+    unichar left_ch = NSLeftArrowFunctionKey;
+    NSString *left_s = [NSString stringWithCharacters:&left_ch length:1];
+    NSEvent *opt_left = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                         location:NSZeroPoint
+                                    modifierFlags:NSEventModifierFlagOption | NSEventModifierFlagNumericPad | NSEventModifierFlagFunction
+                                        timestamp:NSProcessInfo.processInfo.systemUptime
+                                     windowNumber:panel.windowNumber
+                                          context:nil
+                                       characters:left_s
+                      charactersIgnoringModifiers:left_s
+                                        isARepeat:NO
+                                          keyCode:kVK_LeftArrow];
+    [editor keyDown:opt_left];
+    const NSUInteger opt_left_pos = editor.selectedRange.location;
+
+    /* 4. Cmd+Delete clears text to beginning of line */
+    [editor setSelectedRange:NSMakeRange(editor.string.length, 0)];
+    unichar del_ch = NSDeleteCharacter;
+    NSString *del_s = [NSString stringWithCharacters:&del_ch length:1];
+    NSEvent *cmd_del = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                        location:NSZeroPoint
+                                   modifierFlags:NSEventModifierFlagCommand
+                                       timestamp:NSProcessInfo.processInfo.systemUptime
+                                    windowNumber:panel.windowNumber
+                                         context:nil
+                                      characters:del_s
+                     charactersIgnoringModifiers:del_s
+                                       isARepeat:NO
+                                         keyCode:kVK_Delete];
+    const BOOL handled_del = [panel performKeyEquivalent:cmd_del];
+    NSString *after_del = [editor.string copy] ?: @"";
+
+    /* 5. Reopening clears undo history so Cmd+Z never restores stale text or throws */
+    [editor insertText:@"stale" replacementRange:NSMakeRange(0, editor.string.length)];
+    [field.delegate control:field textView:editor doCommandBySelector:@selector(cancelOperation:)];
+
+    [NSApp tryToPerform:NSSelectorFromString(@"showCommandPalette:") with:nil];
+    [panel makeFirstResponder:field];
+    editor = (NSTextView *)panel.firstResponder;
+    NSEvent *cmd_z = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                      location:NSZeroPoint
+                                 modifierFlags:NSEventModifierFlagCommand
+                                     timestamp:NSProcessInfo.processInfo.systemUptime
+                                  windowNumber:panel.windowNumber
+                                       context:nil
+                                    characters:@"z"
+                   charactersIgnoringModifiers:@"z"
+                                     isARepeat:NO
+                                       keyCode:kVK_ANSI_Z];
+    const BOOL handled_reopen_undo = [panel performKeyEquivalent:cmd_z];
+    NSString *after_reopen_undo = [editor.string copy] ?: @"";
+
+    [field.delegate control:field textView:editor doCommandBySelector:@selector(cancelOperation:)];
+
+    write_json(@"palette_edit", @{
+        @"emptyHeight": @(empty_height),
+        @"handledA": @(handled_a),
+        @"selectAllLoc": @(range_a.location),
+        @"selectAllLen": @(range_a.length),
+        @"handledCyrA": @(handled_cyr_a),
+        @"cyrLoc": @(range_cyr_a.location),
+        @"cyrLen": @(range_cyr_a.length),
+        @"optLeftPos": @(opt_left_pos),
+        @"handledDel": @(handled_del),
+        @"afterDel": after_del,
+        @"handledReopenUndo": @(handled_reopen_undo),
+        @"afterReopenUndo": after_reopen_undo,
+    });
 }
 
 static NSWindow *
@@ -307,6 +408,234 @@ visible_switcher_panel(void)
         {
             return window;
         }
+    }
+    return nil;
+}
+
+static NSWindow *
+ensure_switcher_open(void)
+{
+    NSWindow *panel = visible_switcher_panel();
+    if (panel == nil) {
+        [NSApp tryToPerform:NSSelectorFromString(@"showTerminalSwitcher:") with:nil];
+        panel = visible_switcher_panel();
+    }
+    return panel;
+}
+
+static NSTextField *
+switcher_field(NSWindow *panel)
+{
+    for (NSView *view in panel.contentView.subviews) {
+        if ([view isKindOfClass:[NSTextField class]])
+            return (NSTextField *)view;
+    }
+    return nil;
+}
+
+static NSTableView *
+switcher_table(NSWindow *panel)
+{
+    for (NSView *view in panel.contentView.subviews) {
+        if ([view isKindOfClass:[NSScrollView class]]) {
+            NSView *doc = ((NSScrollView *)view).documentView;
+            if ([doc isKindOfClass:[NSTableView class]])
+                return (NSTableView *)doc;
+        }
+    }
+    return nil;
+}
+
+static void
+close_switcher_panel(NSWindow *panel)
+{
+    if (panel == nil || !panel.isVisible)
+        return;
+    NSTextField *field = switcher_field(panel);
+    if (field != nil && field.delegate != nil) {
+        [field.delegate control:field textView:(NSTextView *)field.currentEditor
+            doCommandBySelector:@selector(cancelOperation:)];
+    } else {
+        [panel orderOut:nil];
+    }
+}
+
+static void
+switcher(NSString *text)
+{
+    NSWindow *panel = ensure_switcher_open();
+    NSTextField *field = panel != nil ? switcher_field(panel) : nil;
+    if (field == nil) {
+        close_switcher_panel(panel);
+        fprintf(stderr, "smoke-driver: no terminal switcher\n");
+        return;
+    }
+
+    id<NSTextFieldDelegate> delegate = field.delegate;
+    field.stringValue = text;
+    [delegate controlTextDidChange:
+        [NSNotification notificationWithName:NSControlTextDidChangeNotification object:field]];
+    [delegate control:field textView:(NSTextView *)field.currentEditor
+        doCommandBySelector:@selector(insertNewline:)];
+}
+
+static void
+switcher_inspect(NSString *query)
+{
+    NSWindow *panel = ensure_switcher_open();
+    if (panel == nil) {
+        write_json(@"switcher_state", @{@"error": @"no FootSwitcherPanel"});
+        return;
+    }
+
+    NSTextField *field = switcher_field(panel);
+    NSTableView *table = switcher_table(panel);
+    if (field == nil || table == nil) {
+        close_switcher_panel(panel);
+        write_json(@"switcher_state", @{@"error": @"missing field or table"});
+        return;
+    }
+
+    id<NSTextFieldDelegate> delegate = field.delegate;
+    if (query.length > 0) {
+        field.stringValue = query;
+        [delegate controlTextDidChange:
+            [NSNotification notificationWithName:NSControlTextDidChangeNotification object:field]];
+    }
+    [panel.contentView layoutSubtreeIfNeeded];
+
+    NSMutableArray *rows = [NSMutableArray array];
+    const NSInteger icon_col = [table columnWithIdentifier:@"icon"];
+    const NSInteger main_col = [table columnWithIdentifier:@"main"];
+    const NSInteger meta_col = [table columnWithIdentifier:@"meta"];
+
+    for (NSInteger r = 0; r < table.numberOfRows; r++) {
+        BOOL selectable = YES;
+        if ([table.delegate respondsToSelector:@selector(tableView:shouldSelectRow:)])
+            selectable = [table.delegate tableView:table shouldSelectRow:r];
+        if (!selectable) {
+            [rows addObject:@{@"separator": @YES}];
+            continue;
+        }
+
+        NSTableRowView *rv = [table rowViewAtRow:r makeIfNecessary:YES];
+        NSNumber *split_pos = @0;
+        if (rv != nil && [rv respondsToSelector:NSSelectorFromString(@"splitPos")])
+            split_pos = [rv valueForKey:@"splitPos"] ?: @0;
+
+        NSNumber *icon_kind = @0;
+        if (icon_col >= 0) {
+            NSView *ic = [table viewAtColumn:icon_col row:r makeIfNecessary:YES];
+            NSView *iv = ic != nil ? [ic valueForKey:@"iconView"] : nil;
+            if (iv != nil && [iv respondsToSelector:NSSelectorFromString(@"iconKind")])
+                icon_kind = [iv valueForKey:@"iconKind"] ?: @0;
+        }
+
+        NSString *title = @"";
+        if (main_col >= 0) {
+            NSTableCellView *mc = [table viewAtColumn:main_col row:r makeIfNecessary:YES];
+            if (mc != nil && mc.textField != nil)
+                title = mc.textField.stringValue ?: @"";
+        }
+
+        NSString *key = @"";
+        NSString *scope = @"";
+        NSString *status = @"";
+        if (meta_col >= 0) {
+            NSView *meta = [table viewAtColumn:meta_col row:r makeIfNecessary:YES];
+            if (meta != nil) {
+                NSTextField *key_lbl = [meta valueForKey:@"keyLabel"];
+                if (key_lbl != nil && !key_lbl.hidden)
+                    key = key_lbl.stringValue ?: @"";
+                NSImageView *icon = [meta valueForKey:@"scopeIcon"];
+                if (icon != nil && !icon.hidden)
+                    scope = icon.toolTip ?: @"icon";
+                NSTextField *sec = [meta valueForKey:@"secondary"];
+                if (sec != nil)
+                    status = sec.stringValue ?: @"";
+            }
+        }
+
+        [rows addObject:@{
+            @"title": title,
+            @"key": key,
+            @"scope": scope,
+            @"status": status,
+            @"splitPos": split_pos,
+            @"iconKind": icon_kind,
+        }];
+    }
+
+    const NSInteger sel = table.selectedRow;
+    close_switcher_panel(panel);
+
+    write_json(@"switcher_state", @{
+        @"selected": @(sel),
+        @"rows": rows,
+    });
+}
+
+static void
+switcher_move(NSInteger delta)
+{
+    NSWindow *panel = ensure_switcher_open();
+    NSTextField *field = panel != nil ? switcher_field(panel) : nil;
+    if (field == nil) {
+        close_switcher_panel(panel);
+        fprintf(stderr, "smoke-driver: no terminal switcher for move\n");
+        return;
+    }
+
+    id<NSTextFieldDelegate> delegate = field.delegate;
+    const SEL sel = delta >= 0 ? @selector(moveDown:) : @selector(moveUp:);
+    const NSInteger steps = labs(delta);
+    for (NSInteger i = 0; i < steps; i++) {
+        [delegate control:field textView:(NSTextView *)field.currentEditor
+            doCommandBySelector:sel];
+    }
+    [delegate control:field textView:(NSTextView *)field.currentEditor
+        doCommandBySelector:@selector(insertNewline:)];
+}
+
+static void
+switcher_key(NSInteger digit)
+{
+    static const unsigned short codes[] = {
+        kVK_ANSI_0, kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4,
+        kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9,
+    };
+    if (digit < 0 || digit > 9)
+        return;
+
+    NSWindow *panel = ensure_switcher_open();
+    if (panel == nil) {
+        fprintf(stderr, "smoke-driver: no terminal switcher for key\n");
+        return;
+    }
+
+    NSString *ch = [NSString stringWithFormat:@"%ld", (long)digit];
+    NSEvent *ev = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                   location:NSZeroPoint
+                              modifierFlags:NSEventModifierFlagCommand
+                                  timestamp:NSProcessInfo.processInfo.systemUptime
+                               windowNumber:panel.windowNumber
+                                    context:nil
+                                 characters:ch
+                charactersIgnoringModifiers:ch
+                                  isARepeat:NO
+                                    keyCode:codes[digit]];
+    [panel performKeyEquivalent:ev];
+}
+
+static NSView *
+find_class_view(NSView *view, NSString *name)
+{
+    if ([NSStringFromClass([view class]) isEqualToString:name])
+        return view;
+    for (NSView *sub in view.subviews) {
+        NSView *found = find_class_view(sub, name);
+        if (found != nil)
+            return found;
     }
     return nil;
 }
@@ -702,6 +1031,11 @@ poll_action(void)
         return;
     }
 
+    if ([action isEqualToString:@"paletteEditTest"]) {
+        palette_edit_test();
+        return;
+    }
+
     if ([action hasPrefix:@"palette "]) {
         palette([action substringFromIndex:8], YES);
         return;
@@ -714,6 +1048,31 @@ poll_action(void)
 
     if ([action isEqualToString:@"switcherButton"]) {
         switcher_button(splits.window);
+        return;
+    }
+
+    if ([action isEqualToString:@"switcherOpen"]) {
+        write_json(@"switcher_open", @{@"open": @(visible_switcher_panel() != nil)});
+        return;
+    }
+
+    if ([action isEqualToString:@"switcherInspect"]) {
+        switcher_inspect(@"");
+        return;
+    }
+
+    if ([action hasPrefix:@"switcherInspect "]) {
+        switcher_inspect([action substringFromIndex:16]);
+        return;
+    }
+
+    if ([action hasPrefix:@"switcherMove "]) {
+        switcher_move([action substringFromIndex:13].integerValue);
+        return;
+    }
+
+    if ([action hasPrefix:@"switcherKey "]) {
+        switcher_key([action substringFromIndex:12].integerValue);
         return;
     }
 

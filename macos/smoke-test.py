@@ -1540,6 +1540,23 @@ class Tests:
                 if time.time() > deadline or t.foot.poll() is not None:
                     raise Failure('the palette\'s setting: not written')
                 time.sleep(.1)
+
+            # Unified picker editing & empty-results layout (Cmd+A ASCII & Cyrillic,
+            # Opt+Left, Cmd+Delete, Cmd+Z after reopen, 51pt empty height)
+            t.perform('paletteEditTest')
+            epath = os.path.join(t.tmp, 'palette_edit')
+            wait_for(epath)
+            with open(epath) as f:
+                ed = json.load(f)
+            if (abs(ed.get('emptyHeight', 0) - 51) > 0.5 or
+                    not ed.get('handledA') or
+                    ed.get('selectAllLoc') != 0 or ed.get('selectAllLen') != 11 or
+                    not ed.get('handledCyrA') or
+                    ed.get('cyrLoc') != 0 or ed.get('cyrLen') != 11 or
+                    ed.get('optLeftPos') != 6 or
+                    not ed.get('handledDel') or ed.get('afterDel') != '' or
+                    not ed.get('handledReopenUndo') or ed.get('afterReopenUndo') != ''):
+                raise Failure(f'palette edit/layout check failed: {ed!r}')
         finally:
             out = t.quit()
 
@@ -1547,7 +1564,7 @@ class Tests:
             raise Failure(f'foot: exit code {t.foot.returncode}\n{out}')
 
     def test_switcher(self):
-        """Window > Switch Terminal (Cmd+P): fuzzy switcher across splits/tabs with status and MRU"""
+        """Window > Switch Terminal (Cmd+P): stable order, current selection, wrap, Cmd+1..0, fuzzy"""
         t = self.Panes(self, 'switcher')
         env = {'SHOE_CONTROL_SOCKET': os.path.join(t.tmp, 'c.sock')}
         t.start(env=env)
@@ -1572,38 +1589,93 @@ class Tests:
                     raise Failure(f'switcher: expected focus {expected!r}, got {cur!r}: {ls()}')
                 time.sleep(.05)
 
+        def inspect(query=''):
+            path = os.path.join(t.tmp, 'switcher_state')
+            if os.path.exists(path):
+                os.unlink(path)
+            t.perform('switcherInspect' if not query else f'switcherInspect {query}')
+            wait_for(path)
+            with open(path) as f:
+                return json.load(f)
+
+        def switcher_is_open():
+            path = os.path.join(t.tmp, 'switcher_open')
+            if os.path.exists(path):
+                os.unlink(path)
+            t.perform('switcherOpen')
+            wait_for(path)
+            with open(path) as f:
+                return bool(json.load(f).get('open'))
+
         try:
             t.wait('the window', lambda got: len(got) == 1 and subprocess.run(
                 [self.foot, '@', 'ls'], env=dict(ENV, **env), capture_output=True).returncode == 0)
             first_id = str(ls()[0]['id'])
             run(self.foot, '@', 'set-title', f'--id={first_id}', 'alpha-build', env=dict(ENV, **env))
 
-            # Open a split (in tab 1) and a second tab with distinct titles
+            # Window 1: Tab 1 has 2 splits (alpha-build, beta-deploy), Tab 2 has gamma-logs;
+            # Window 2: delta-win
             wait_quit = f'while [ ! -f "{os.path.join(t.tmp, "quit")}" ]; do sleep 0.05; done'
             second_id = run(self.foot, '@', 'launch', '--type=split', '--title=beta-deploy',
                             '/bin/sh', '-c', wait_quit, env=dict(ENV, **env)).strip()
             third_id = run(self.foot, '@', 'launch', '--type=tab', '--title=gamma-logs',
                            '/bin/sh', '-c', wait_quit, env=dict(ENV, **env)).strip()
-            wait_focus('gamma-logs')
+            fourth_id = run(self.foot, '@', 'launch', '--type=window', '--title=delta-win',
+                            '/bin/sh', '-c', wait_quit, env=dict(ENV, **env)).strip()
+            wait_focus('delta-win')
 
-            # Mark alpha-build (unfocused split in tab 1) as blocked -> empty switcher picks it
+            # Focus beta-deploy (Window 1, Tab 1, right split) and emit statuses:
+            # blocked on alpha-build and working on current beta-deploy must NOT scramble order
+            run(self.foot, '@', 'focus', f'--id={second_id}', env=dict(ENV, **env))
+            wait_focus('beta-deploy')
             run(self.foot, '@', 'status', f'--id={first_id}', 'blocked', 'Approve deploy?',
                 env=dict(ENV, **env))
-            t.perform('switcher')
-            wait_focus('alpha-build')
-
-            # M1 + H2: alpha-build is STILL blocked (current), and beta-deploy was tab 1's
-            # previous split, NOT the previous terminal. Empty switcher must go back to gamma-logs!
-            t.perform('switcher')
-            wait_focus('gamma-logs')
-
-            # Clear alpha-build blocked status, set working on alpha-build -> H1: working must NOT
-            # beat MRU previous terminal when query is empty
-            run(self.foot, '@', 'status', f'--id={first_id}', 'clear', env=dict(ENV, **env))
-            run(self.foot, '@', 'status', f'--id={first_id}', 'working', 'Building',
+            run(self.foot, '@', 'status', f'--id={second_id}', 'working', 'Deploying',
                 env=dict(ENV, **env))
 
-            # Fuzzy subsequence match ("btdp" -> "beta-deploy")
+            state = inspect()
+            rows = state['rows']
+            if state['selected'] != 1 or len(rows) != 5:
+                raise Failure(f'switcher: unexpected initial state: {state!r}')
+            if ([r.get('title') for r in rows] !=
+                    ['alpha-build', 'beta-deploy', 'gamma-logs', None, 'delta-win'] or
+                    not rows[3].get('separator')):
+                raise Failure(f'switcher: unstable order or missing window separator: {rows!r}')
+            if [r.get('key') for r in rows if not r.get('separator')] != ['⌘1', '⌘2', '⌘3', '⌘4']:
+                raise Failure(f'switcher: unexpected shortcut labels: {rows!r}')
+            if [r.get('splitPos') for r in rows if not r.get('separator')] != [1, 3, 0, 0]:
+                raise Failure(f'switcher: unexpected split rail positions: {rows!r}')
+            if ([r.get('scope') for r in rows if not r.get('separator')] !=
+                    ['Split in current tab', '', '', 'Other window']):
+                raise Failure(f'switcher: unexpected scope indicators: {rows!r}')
+            if rows[1].get('status') != 'working · current':
+                raise Failure(f'switcher: current label hidden behind status: {rows[1]!r}')
+
+            # Empty switcher starts on current terminal -> Return closes it and keeps focus there
+            t.perform('switcher')
+            wait_focus('beta-deploy')
+            if switcher_is_open():
+                raise Failure('switcher: panel remained open after confirming current terminal')
+
+            # Down arrow crosses the window separator cleanly (beta-deploy -> gamma-logs -> delta-win)
+            t.perform('switcherMove 2')
+            wait_focus('delta-win')
+
+            # Wrap-around: Down from last wraps to first (alpha-build), Up from first wraps to last
+            t.perform('switcherMove 1')
+            wait_focus('alpha-build')
+            t.perform('switcherMove -1')
+            wait_focus('delta-win')
+
+            # Direct Cmd+1..4 shortcuts stay pinned to stable slots (ignoring separators)
+            t.perform('switcherKey 3')
+            wait_focus('gamma-logs')
+            t.perform('switcherKey 1')
+            wait_focus('alpha-build')
+            t.perform('switcherKey 4')
+            wait_focus('delta-win')
+
+            # Fuzzy subsequence match ("btdp" -> "beta-deploy") selects top match
             t.perform('switcher btdp')
             wait_focus('beta-deploy')
 
@@ -1611,15 +1683,92 @@ class Tests:
             t.perform('switcher gamma')
             wait_focus('gamma-logs')
 
-            # Empty query: alpha-build is working, but MRU previous is beta-deploy -> beta-deploy wins
-            t.perform('switcher')
-            wait_focus('beta-deploy')
+            # Filtered view shows relative window scope icon without separators
+            fstate = inspect('delta')
+            if (fstate['selected'] != 0 or len(fstate['rows']) != 1 or
+                    fstate['rows'][0].get('title') != 'delta-win' or
+                    fstate['rows'][0].get('scope') != 'Other window'):
+                raise Failure(f'switcher: unexpected filtered state: {fstate!r}')
 
-            # M6: status keyword filter ("error") jumps to gamma-logs once marked error
+            # Status keyword filter ("error") jumps to unfocused gamma-logs once marked error
+            run(self.foot, '@', 'focus', f'--id={second_id}', env=dict(ENV, **env))
+            wait_focus('beta-deploy')
             run(self.foot, '@', 'status', f'--id={third_id}', 'error', 'Tests failed',
                 env=dict(ENV, **env))
             t.perform('switcher error')
             wait_focus('gamma-logs')
+
+            # Program/agent icon detection: title matching ("claude ...", "agy ...", "make ..."),
+            # path titles ("~/Work/claude-demo") and ambiguous English words ("Top 10 failing tests")
+            # must stay Shell (0), and OSC 7501 app=claude -> Claude (1)
+            run(self.foot, '@', 'set-title', f'--id={first_id}', 'claude · api-server', env=dict(ENV, **env))
+            run(self.foot, '@', 'set-title', f'--id={second_id}', 'agy ~/W/s/shoe', env=dict(ENV, **env))
+            run(self.foot, '@', 'set-title', f'--id={third_id}', 'make sanitize', env=dict(ENV, **env))
+            run(self.foot, '@', 'set-title', f'--id={fourth_id}', '~/Work/claude-demo', env=dict(ENV, **env))
+            istate = inspect()
+            icons = [r.get('iconKind') for r in istate['rows'] if not r.get('separator')]
+            if icons != [1, 2, 11, 0]:
+                raise Failure(f'switcher: unexpected icon kinds: {icons!r} ({istate!r})')
+            run(self.foot, '@', 'set-title', f'--id={fourth_id}', 'Top 10 failing tests', env=dict(ENV, **env))
+            ambig = [r.get('iconKind') for r in inspect()['rows'] if not r.get('separator')]
+            if ambig[3] != 0:
+                raise Failure(f'switcher: ambiguous title matched icon: {ambig!r}')
+            run(self.foot, '@', 'set-title', f'--id={first_id}', 'alpha-build', env=dict(ENV, **env))
+            run(self.foot, '@', 'set-title', f'--id={second_id}', 'beta-deploy', env=dict(ENV, **env))
+            run(self.foot, '@', 'set-title', f'--id={third_id}', 'gamma-logs', env=dict(ENV, **env))
+            run(self.foot, '@', 'set-title', f'--id={fourth_id}', 'delta-win', env=dict(ENV, **env))
+
+            # Tabs launched in Window 1 stay grouped before Window 2 (delta-win),
+            # so Window 2 becomes entry 10 (Cmd+0) and tenth-pane is entry 9 (Cmd+9)
+            for idx in range(5, 10):
+                run(self.foot, '@', 'launch', '--type=tab', f'--title=pad-{idx}',
+                    '/bin/sh', '-c', wait_quit, env=dict(ENV, **env))
+            osc_claude = f"printf '\\033]7501;state=blocked:app=claude\\033\\\\'; {wait_quit}"
+            run(self.foot, '@', 'launch', '--type=tab', '--title=tenth-pane',
+                '/bin/sh', '-c', osc_claude, env=dict(ENV, **env))
+            wait_focus('tenth-pane')
+            run(self.foot, '@', 'focus', f'--id={first_id}', env=dict(ENV, **env))
+            wait_focus('alpha-build')
+            deadline = time.time() + TIMEOUT
+            while True:
+                ten_state = inspect()
+                entries_ten = [r for r in ten_state['rows'] if not r.get('separator')]
+                if (len(entries_ten) == 10 and
+                        entries_ten[8].get('title') == 'tenth-pane' and
+                        entries_ten[8].get('iconKind') == 1):
+                    break
+                if time.time() > deadline or t.foot.poll() is not None:
+                    raise Failure(f'switcher: OSC 7501 app=claude not applied: {entries_ten!r}')
+                time.sleep(.1)
+            if (entries_ten[8].get('key') != '⌘9' or
+                    entries_ten[9].get('title') != 'delta-win' or
+                    entries_ten[9].get('key') != '⌘0'):
+                raise Failure(f'switcher: unexpected 10-entry state: {entries_ten!r}')
+            t.perform('switcherKey 0')
+            wait_focus('delta-win')
+            t.perform('switcherKey 9')
+            wait_focus('tenth-pane')
+
+            # Window creation order survives closing a window's original first tab and
+            # reducing its tab group from 2 -> 1 tabs (even when the surviving tab was
+            # created AFTER a newer OS window)
+            run(self.foot, '@', 'launch', '--type=window', '--title=epsilon-win',
+                '/bin/sh', '-c', wait_quit, env=dict(ENV, **env))
+            wait_focus('epsilon-win')
+            run(self.foot, '@', 'focus', f'--id={fourth_id}', env=dict(ENV, **env))
+            wait_focus('delta-win')
+            run(self.foot, '@', 'launch', '--type=tab', '--title=delta-tab-2',
+                '/bin/sh', '-c', wait_quit, env=dict(ENV, **env))
+            wait_focus('delta-tab-2')
+            run(self.foot, '@', 'close', '--force', f'--id={fourth_id}', env=dict(ENV, **env))
+            deadline = time.time() + TIMEOUT
+            while len(ls()) != 11:
+                if time.time() > deadline or t.foot.poll() is not None:
+                    raise Failure(f'switcher: expected 11 terminals after closing delta-win, got {ls()}')
+                time.sleep(.05)
+            after_close = [r.get('title') for r in inspect()['rows'] if not r.get('separator')]
+            if after_close[-2:] != ['delta-tab-2', 'epsilon-win']:
+                raise Failure(f'switcher: closing first tab reordered windows: {after_close!r}')
 
             # Also reachable via shoe @ commands with Cmd+P shortcut
             cmds = {line.split('\t')[0]: (line.split('\t') + [''])[1]
@@ -1636,7 +1785,7 @@ class Tests:
                 btn_states = json.load(f)
             if btn_states != [True, False, True, False]:
                 raise Failure(f'switcherButton: expected [True, False, True, False], got {btn_states!r}')
-            _ = second_id
+            _ = fourth_id
         finally:
             out = t.quit()
 

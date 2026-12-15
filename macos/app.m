@@ -1963,6 +1963,9 @@ wayl_init(struct fdm *fdm, struct key_binding_manager *key_binding_manager,
     /* Sessions: the windows' layout is kept */
     session_layout_init(fdm);
 
+    /* Pre-warm Command Palette & Switch Terminal data/panels off the startup path */
+    picker_warmup_all();
+
     return wayl;
 
 err:
