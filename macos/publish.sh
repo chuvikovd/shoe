@@ -223,23 +223,39 @@ if items:
     notes.append('<ul>' + ''.join(items) + '</ul>')
 
 url = f'https://github.com/{repo}/releases/download/{tag}/Shoe-{version}.zip'
+pub_date = email.utils.formatdate(usegmt=True)
+notes_html = ''.join(notes)
+# Avoid <sparkle:informationalUpdate>: Sparkle 2.10–2.11 fails to securely
+# unarchive SUAppcastItem in Autoupdate when it's present (Sparkle #2980),
+# breaking resume of background-downloaded updates ("Failed to resume
+# installing update."). Instead, gate the downloadable item with
+# minimumUpdateVersion so Shoe (>= 7139) picks it first, while old foot.app
+# (< 7139) falls through to the enclosure-less informational item below.
 print(f'''<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
     <title>Shoe</title>
     <item>
       <title>Shoe {version}</title>
-      <pubDate>{email.utils.formatdate(usegmt=True)}</pubDate>
+      <pubDate>{pub_date}</pubDate>
+      <link>https://screenisland.com/shoe/</link>
+      <sparkle:version>{build}</sparkle:version>
+      <sparkle:shortVersionString>{version}</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>{min_system}</sparkle:minimumSystemVersion>
+      <sparkle:minimumUpdateVersion>7139</sparkle:minimumUpdateVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/{repo}/releases/tag/{tag}</sparkle:fullReleaseNotesLink>
+      <description><![CDATA[{notes_html}]]></description>
+      <enclosure url="{url}" {signature} type="application/octet-stream"/>
+    </item>
+    <item>
+      <title>Shoe {version}</title>
+      <pubDate>{pub_date}</pubDate>
       <link>https://screenisland.com/shoe/</link>
       <sparkle:version>{build}</sparkle:version>
       <sparkle:shortVersionString>{version}</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>{min_system}</sparkle:minimumSystemVersion>
       <sparkle:fullReleaseNotesLink>https://github.com/{repo}/releases/tag/{tag}</sparkle:fullReleaseNotesLink>
-      <sparkle:informationalUpdate>
-        <sparkle:belowVersion>7139</sparkle:belowVersion>
-      </sparkle:informationalUpdate>
-      <description><![CDATA[{''.join(notes)}]]></description>
-      <enclosure url="{url}" {signature} type="application/octet-stream"/>
+      <description><![CDATA[{notes_html}]]></description>
     </item>
   </channel>
 </rss>''')
