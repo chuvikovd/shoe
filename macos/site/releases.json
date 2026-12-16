@@ -1,5 +1,12 @@
 [
   {
+    "tag_name": "v1.0.8",
+    "name": "Shoe 1.0.8",
+    "published_at": "2026-12-16T17:14:23Z",
+    "html_url": "https://github.com/gobijan/shoe/releases/tag/v1.0.8",
+    "body": "* Switch Terminal (`Cmd+P`) and Command Palette (`Shift+Cmd+P`) have a cleaner, tighter macOS look with a compact search field, concentric rounded corners, subtle mouse hover highlights, and calmer spacing.\n* Switch Terminal now marks your current terminal with a quiet checkmark next to its shortcut instead of a \"current\" label, leaving the status line clear for live program states like `waiting`, `working`, `done`, and `error`.\n* Fixed: short lists in Switch Terminal and Command Palette no longer show a scrollbar or shift vertically when navigating with the arrow keys; scrolling only activates once there are more entries than fit in the panel."
+  },
+  {
     "tag_name": "v1.0.7",
     "name": "Shoe 1.0.7",
     "published_at": "2026-12-15T22:13:54Z",

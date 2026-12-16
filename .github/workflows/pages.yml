@@ -10,29 +10,55 @@ on:
       - macos/site/**
       - .github/workflows/pages.yml
   release:
-    types: [published]
+    types: [published, edited]
   workflow_dispatch:
+    inputs:
+      release_date:
+        description: ISO-8601 release timestamp (passed by release redispatch)
+        required: false
+        type: string
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: ${{ github.event_name == 'release' && 'pages-redispatch' || 'pages' }}
   cancel-in-progress: false
 
 jobs:
-  build:
+  # Workaround for actions/deploy-pages#383: deployments created directly on a
+  # `release` event report success while GitHub Pages keeps serving the earlier
+  # artifact when the release tag shares a commit SHA with a prior push deploy.
+  # Re-dispatching as `workflow_dispatch` on the default branch deploys cleanly.
+  redispatch:
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_DATE: ${{ github.event.release.published_at }}
+        run: |
+          args=(workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH")
+          if [ -n "$RELEASE_DATE" ]; then
+            args+=(-f "release_date=$RELEASE_DATE")
+          fi
+          gh "${args[@]}"
+
+  build:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v5
 
       # Keep the nav's "Last update" date and version in sync with the latest
-      # commit/release. (Requires the github-pages environment to allow `v*`
-      # tags in addition to `main`.)
+      # commit/release.
       - env:
-          RELEASE_DATE: ${{ github.event.release.published_at }}
+          RELEASE_DATE: ${{ inputs.release_date }}
         run: |
           ts=${RELEASE_DATE:-$(git log -1 --format=%cI)}
           d=$(LC_ALL=C date -u -d "$ts" +"%-m/%-d/%y")
@@ -61,8 +87,12 @@ jobs:
           path: macos/site
 
   deploy:
+    if: github.event_name != 'release'
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
