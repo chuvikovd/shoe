@@ -37,9 +37,9 @@
  * match.
  */
 
-#define WIDTH 620
+#define WIDTH 500
 #define MIN_WIDTH 320
-#define ROW_HEIGHT 44
+#define ROW_HEIGHT 42
 #define MAX_ROWS 10
 
 typedef NS_ENUM(NSInteger, FootSwitcherScope) {
@@ -1139,9 +1139,25 @@ collect_entries(NSMutableDictionary<NSNumber *, FootProcInfo *> *proc_cache)
 @interface FootSwitcherCell : NSTableCellView
 @property (nonatomic) NSTextField *primary;
 @property (nonatomic) NSTextField *secondary;
+@property (nonatomic) NSLayoutConstraint *primaryTop;
+@property (nonatomic) NSLayoutConstraint *primaryCenterY;
+- (void)setHasSubtitle:(BOOL)hasSubtitle;
 @end
 
 @implementation FootSwitcherCell
+
+- (void)setHasSubtitle:(BOOL)hasSubtitle
+{
+    self.secondary.hidden = !hasSubtitle;
+    if (hasSubtitle) {
+        self.primaryCenterY.active = NO;
+        self.primaryTop.active = YES;
+    } else {
+        self.primaryTop.active = NO;
+        self.primaryCenterY.active = YES;
+    }
+}
+
 @end
 
 @interface FootSwitcherMetaCell : NSTableCellView
@@ -1149,6 +1165,8 @@ collect_entries(NSMutableDictionary<NSNumber *, FootProcInfo *> *proc_cache)
 @property (nonatomic) NSImageView *scopeIcon;
 @property (nonatomic) NSTextField *keyLabel;
 @property (nonatomic) NSTextField *secondary;
+@property (nonatomic) NSLayoutConstraint *topTop;
+@property (nonatomic) NSLayoutConstraint *topCenterY;
 @property (nonatomic, copy) NSString *statusLabelText;
 @property (nonatomic) NSColor *statusColorValue;
 @property (nonatomic) BOOL isCurrentEntry;
@@ -1161,51 +1179,27 @@ collect_entries(NSMutableDictionary<NSNumber *, FootProcInfo *> *proc_cache)
 {
     const BOOL emphasized = (self.backgroundStyle == NSBackgroundStyleEmphasized);
 
-    self.scopeIcon.contentTintColor = emphasized
-        ? [NSColor.whiteColor colorWithAlphaComponent:0.85]
-        : [NSColor.secondaryLabelColor colorWithAlphaComponent:0.75];
+    if (self.isCurrentEntry) {
+        self.scopeIcon.contentTintColor = emphasized
+            ? [NSColor.whiteColor colorWithAlphaComponent:0.92]
+            : NSColor.controlAccentColor;
+    } else {
+        self.scopeIcon.contentTintColor = emphasized
+            ? [NSColor.whiteColor colorWithAlphaComponent:0.85]
+            : [NSColor.secondaryLabelColor colorWithAlphaComponent:0.75];
+    }
 
-    NSFont *font = [NSFont systemFontOfSize:11];
-    if (self.statusLabelText.length > 0 && self.isCurrentEntry) {
-        NSMutableParagraphStyle *para = [[NSMutableParagraphStyle alloc] init];
-        para.alignment = NSTextAlignmentRight;
-        para.lineBreakMode = NSLineBreakByTruncatingTail;
-
-        NSColor *status_col = emphasized ? NSColor.whiteColor
-            : (self.statusColorValue != nil ? self.statusColorValue : NSColor.secondaryLabelColor);
-        NSColor *cur_col = emphasized
-            ? [NSColor.whiteColor colorWithAlphaComponent:0.75]
-            : NSColor.tertiaryLabelColor;
-
-        NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] init];
-        [attr appendAttributedString:[[NSAttributedString alloc]
-            initWithString:self.statusLabelText
-                attributes:@{
-                    NSFontAttributeName: font,
-                    NSForegroundColorAttributeName: status_col,
-                    NSParagraphStyleAttributeName: para,
-                }]];
-        [attr appendAttributedString:[[NSAttributedString alloc]
-            initWithString:@" · current"
-                attributes:@{
-                    NSFontAttributeName: font,
-                    NSForegroundColorAttributeName: cur_col,
-                    NSParagraphStyleAttributeName: para,
-                }]];
-        self.secondary.attributedStringValue = attr;
-    } else if (self.statusLabelText.length > 0) {
-        self.secondary.font = font;
+    const BOOL has_status = self.statusLabelText.length > 0;
+    self.secondary.hidden = !has_status;
+    if (has_status) {
+        self.topCenterY.active = NO;
+        self.topTop.active = YES;
         self.secondary.stringValue = self.statusLabelText;
         self.secondary.textColor = emphasized ? NSColor.whiteColor
             : (self.statusColorValue != nil ? self.statusColorValue : NSColor.secondaryLabelColor);
-    } else if (self.isCurrentEntry) {
-        self.secondary.font = font;
-        self.secondary.stringValue = @"current";
-        self.secondary.textColor = emphasized
-            ? [NSColor.whiteColor colorWithAlphaComponent:0.85]
-            : NSColor.secondaryLabelColor;
     } else {
-        self.secondary.font = font;
+        self.topTop.active = NO;
+        self.topCenterY.active = YES;
         self.secondary.stringValue = @"";
         self.secondary.textColor = NSColor.secondaryLabelColor;
     }
@@ -1222,10 +1216,21 @@ collect_entries(NSMutableDictionary<NSNumber *, FootProcInfo *> *proc_cache)
 static NSImage *
 scope_symbol_image(FootSwitcherScope scope)
 {
+    static NSImage *current_img;
     static NSImage *split_img;
     static NSImage *window_img;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        NSImageSymbolConfiguration *cur_cfg = [NSImageSymbolConfiguration
+            configurationWithPointSize:10.5 weight:NSFontWeightBold];
+        NSImage *c = [NSImage imageWithSystemSymbolName:@"checkmark"
+                               accessibilityDescription:nil];
+        if (c != nil) {
+            NSImage *configured = [c imageWithSymbolConfiguration:cur_cfg];
+            current_img = configured != nil ? configured : c;
+            current_img.template = YES;
+        }
+
         NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration
             configurationWithPointSize:11 weight:NSFontWeightRegular];
 
@@ -1247,9 +1252,10 @@ scope_symbol_image(FootSwitcherScope scope)
     });
 
     switch (scope) {
-    case FootSwitcherScopeSplit:  return split_img;
-    case FootSwitcherScopeWindow: return window_img;
-    default:                      return nil;
+    case FootSwitcherScopeCurrent: return current_img;
+    case FootSwitcherScopeSplit:   return split_img;
+    case FootSwitcherScopeWindow:  return window_img;
+    default:                       return nil;
     }
 }
 
@@ -1278,14 +1284,17 @@ two_line_cell(NSTableView *table, NSString *identifier, NSTextAlignment alignmen
     [cell addSubview:secondary];
     cell.secondary = secondary;
 
-    [NSLayoutConstraint activateConstraints:@[
-        [primary.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor],
-        [primary.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor],
-        [primary.topAnchor constraintEqualToAnchor:cell.topAnchor constant:5],
+    cell.primaryTop = [primary.topAnchor constraintEqualToAnchor:cell.topAnchor constant:4.5];
+    cell.primaryCenterY = [primary.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor];
 
-        [secondary.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor],
-        [secondary.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor],
-        [secondary.bottomAnchor constraintEqualToAnchor:cell.bottomAnchor constant:-5],
+    [NSLayoutConstraint activateConstraints:@[
+        [primary.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:4],
+        [primary.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
+        cell.primaryTop,
+
+        [secondary.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:4],
+        [secondary.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
+        [secondary.bottomAnchor constraintEqualToAnchor:cell.bottomAnchor constant:-4.5],
     ]];
     return cell;
 }
@@ -1345,17 +1354,20 @@ meta_cell(NSTableView *table)
     [cell addSubview:secondary];
     cell.secondary = secondary;
 
+    cell.topTop = [top.topAnchor constraintEqualToAnchor:cell.topAnchor constant:5];
+    cell.topCenterY = [top.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor];
+
     [NSLayoutConstraint activateConstraints:@[
         [icon.widthAnchor constraintEqualToConstant:13],
         [icon.heightAnchor constraintEqualToConstant:13],
 
-        [top.leadingAnchor constraintGreaterThanOrEqualToAnchor:cell.leadingAnchor],
-        [top.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor],
-        [top.topAnchor constraintEqualToAnchor:cell.topAnchor constant:5],
+        [top.leadingAnchor constraintGreaterThanOrEqualToAnchor:cell.leadingAnchor constant:4],
+        [top.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-18],
+        cell.topCenterY,
 
-        [secondary.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor],
-        [secondary.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor],
-        [secondary.bottomAnchor constraintEqualToAnchor:cell.bottomAnchor constant:-5],
+        [secondary.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:4],
+        [secondary.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-18],
+        [secondary.bottomAnchor constraintEqualToAnchor:cell.bottomAnchor constant:-4.5],
     ]];
     return cell;
 }
@@ -1814,7 +1826,7 @@ icon_cell(NSTableView *table)
     cell.iconView = iv;
 
     [NSLayoutConstraint activateConstraints:@[
-        [iv.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor],
+        [iv.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:16],
         [iv.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
         [iv.widthAnchor constraintEqualToConstant:30],
         [iv.heightAnchor constraintEqualToConstant:30],
@@ -1847,14 +1859,14 @@ icon_cell(NSTableView *table)
                                            maxRows:MAX_ROWS];
     _picker.accessibilityTitle = @"Switch Terminal";
     _picker.fieldAccessibilityLabel = @"Filter terminals";
-    _picker.placeholderString = @"Switch terminal by title, folder, host, program or status";
+    _picker.placeholderString = @"Switch terminal…";
     return self;
 }
 
 - (void)picker:(FootPicker *)picker configureTable:(NSTableView *)table
 {
     NSTableColumn *iconCol = [[NSTableColumn alloc] initWithIdentifier:@"icon"];
-    iconCol.width = iconCol.minWidth = iconCol.maxWidth = 32;
+    iconCol.width = iconCol.minWidth = iconCol.maxWidth = 48;
     iconCol.resizingMask = NSTableColumnNoResizing;
     [table addTableColumn:iconCol];
 
@@ -1863,12 +1875,12 @@ icon_cell(NSTableView *table)
     [table addTableColumn:mainCol];
 
     NSTableColumn *metaCol = [[NSTableColumn alloc] initWithIdentifier:@"meta"];
-    metaCol.width = metaCol.minWidth = metaCol.maxWidth = 156;
+    metaCol.width = metaCol.minWidth = metaCol.maxWidth = 144;
     metaCol.resizingMask = NSTableColumnNoResizing;
     [table addTableColumn:metaCol];
 
     table.rowHeight = ROW_HEIGHT;
-    table.intercellSpacing = NSMakeSize(4, 0);
+    table.intercellSpacing = NSZeroSize;
     table.columnAutoresizingStyle = NSTableViewSequentialColumnAutoresizingStyle;
     table.accessibilityLabel = @"Open terminals";
 }
@@ -2309,6 +2321,7 @@ viewForTableColumn:(NSTableColumn *)column
         cell.secondary.font = [NSFont systemFontOfSize:11.5];
         cell.secondary.textColor = NSColor.secondaryLabelColor;
         cell.secondary.stringValue = e.subtitle;
+        [cell setHasSubtitle:e.subtitle.length > 0];
         return cell;
     }
 
@@ -2320,7 +2333,8 @@ viewForTableColumn:(NSTableColumn *)column
     NSImage *icon = scope_symbol_image(e.scope);
     cell.scopeIcon.image = icon;
     cell.scopeIcon.hidden = (icon == nil);
-    NSString *scope_desc = e.scope == FootSwitcherScopeSplit ? @"Split in current tab"
+    NSString *scope_desc = e.scope == FootSwitcherScopeCurrent ? @"Current terminal"
+        : e.scope == FootSwitcherScopeSplit ? @"Split in current tab"
         : e.scope == FootSwitcherScopeWindow ? @"Other window" : nil;
     cell.scopeIcon.toolTip = scope_desc;
 
@@ -2339,7 +2353,7 @@ viewForTableColumn:(NSTableColumn *)column
     NSMutableArray<NSString *> *ax = [NSMutableArray array];
     if (tag.length > 0)
         [ax addObject:tag];
-    if (scope_desc != nil)
+    if (scope_desc != nil && !e.current)
         [ax addObject:scope_desc];
     if (row_key.length > 0)
         [ax addObject:row_key];

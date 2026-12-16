@@ -3,12 +3,217 @@
 #import "split-view.h"
 
 #import <Carbon/Carbon.h>
+#import <QuartzCore/QuartzCore.h>
 
 #include "terminal.h"
 
-#define HEADER 52
-#define MARGIN 6
-#define SEPARATOR_HEIGHT 9
+#define PAD 8.0
+#define PANEL_RADIUS 18.0
+#define ITEM_RADIUS 10.0
+#define SEARCH_HEIGHT 34.0
+#define LIST_GAP 6.0
+#define SEPARATOR_HEIGHT 13.0
+
+@interface FootPickerRowView ()
+@property (nonatomic) BOOL hovered;
+@end
+
+@interface FootPickerContentView : NSVisualEffectView
+@end
+
+@implementation FootPickerContentView
+
+- (instancetype)initWithFrame:(NSRect)frame
+{
+    self = [super initWithFrame:frame];
+    if (self == nil)
+        return nil;
+
+    self.material = NSVisualEffectMaterialMenu;
+    self.state = NSVisualEffectStateActive;
+    self.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    self.wantsLayer = YES;
+    self.layer.cornerRadius = PANEL_RADIUS;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.layer.masksToBounds = YES;
+    self.layer.borderWidth = 0.5;
+    [self refreshChrome];
+    return self;
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self refreshChrome];
+}
+
+- (void)refreshChrome
+{
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        NSAppearanceName match = [self.effectiveAppearance
+            bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]];
+        const BOOL dark = [match isEqualToString:NSAppearanceNameDarkAqua];
+        self.layer.borderColor = (dark
+            ? [NSColor.whiteColor colorWithAlphaComponent:0.14]
+            : [NSColor.blackColor colorWithAlphaComponent:0.11]).CGColor;
+    }];
+}
+
+@end
+
+@interface FootPickerSearchBox : NSView
+@property (nonatomic, weak) NSTextField *field;
+@end
+
+@implementation FootPickerSearchBox
+
+- (instancetype)initWithFrame:(NSRect)frame
+{
+    self = [super initWithFrame:frame];
+    if (self == nil)
+        return nil;
+
+    self.wantsLayer = YES;
+    self.layer.cornerRadius = ITEM_RADIUS;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.layer.masksToBounds = YES;
+    self.layer.borderWidth = 0.5;
+    [self refreshChrome];
+    return self;
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self refreshChrome];
+}
+
+- (void)refreshChrome
+{
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        NSAppearanceName match = [self.effectiveAppearance
+            bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]];
+        const BOOL dark = [match isEqualToString:NSAppearanceNameDarkAqua];
+        self.layer.backgroundColor = (dark
+            ? [NSColor.whiteColor colorWithAlphaComponent:0.075]
+            : [NSColor.blackColor colorWithAlphaComponent:0.045]).CGColor;
+        self.layer.borderColor = (dark
+            ? [NSColor.whiteColor colorWithAlphaComponent:0.06]
+            : [NSColor.blackColor colorWithAlphaComponent:0.06]).CGColor;
+    }];
+}
+
+- (void)mouseDown:(NSEvent *)event
+{
+    if (self.field != nil && self.window != nil)
+        [self.window makeFirstResponder:self.field];
+    else
+        [super mouseDown:event];
+}
+
+@end
+
+@interface FootPickerScrollView : NSScrollView
+@property (nonatomic) BOOL scrollingEnabled;
+@end
+
+@implementation FootPickerScrollView
+
+- (void)scrollWheel:(NSEvent *)event
+{
+    if (!self.scrollingEnabled)
+        return;
+    [super scrollWheel:event];
+}
+
+@end
+
+@interface FootPickerTableView : NSTableView
+@property (nonatomic) NSInteger hoveredRow;
+@property (nonatomic, copy) BOOL (^canHoverRow)(NSInteger row);
+- (void)clearHover;
+@end
+
+@implementation FootPickerTableView {
+    NSTrackingArea *_hoverTracking;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame
+{
+    self = [super initWithFrame:frame];
+    if (self != nil)
+        _hoveredRow = -1;
+    return self;
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if (_hoverTracking != nil)
+        [self removeTrackingArea:_hoverTracking];
+    _hoverTracking = [[NSTrackingArea alloc]
+        initWithRect:self.bounds
+             options:(NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
+                      NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect)
+               owner:self
+            userInfo:nil];
+    [self addTrackingArea:_hoverTracking];
+}
+
+- (void)setHoveredRow:(NSInteger)row
+{
+    if (_hoveredRow == row)
+        return;
+
+    const NSInteger prev = _hoveredRow;
+    _hoveredRow = row;
+
+    if (prev >= 0 && prev < self.numberOfRows) {
+        NSTableRowView *rv = [self rowViewAtRow:prev makeIfNecessary:NO];
+        if ([rv isKindOfClass:[FootPickerRowView class]]) {
+            ((FootPickerRowView *)rv).hovered = NO;
+            [rv setNeedsDisplay:YES];
+        }
+    }
+    if (row >= 0 && row < self.numberOfRows) {
+        NSTableRowView *rv = [self rowViewAtRow:row makeIfNecessary:NO];
+        if ([rv isKindOfClass:[FootPickerRowView class]]) {
+            ((FootPickerRowView *)rv).hovered = YES;
+            [rv setNeedsDisplay:YES];
+        }
+    }
+}
+
+- (void)clearHover
+{
+    [self setHoveredRow:-1];
+}
+
+- (void)updateHoverFromEvent:(NSEvent *)event
+{
+    const NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+    NSInteger row = [self rowAtPoint:pt];
+    if (row >= 0 && self.canHoverRow != nil && !self.canHoverRow(row))
+        row = -1;
+    [self setHoveredRow:row];
+}
+
+- (void)mouseEntered:(NSEvent *)event
+{
+    [self updateHoverFromEvent:event];
+}
+
+- (void)mouseMoved:(NSEvent *)event
+{
+    [self updateHoverFromEvent:event];
+}
+
+- (void)mouseExited:(NSEvent *)event
+{
+    [self clearHover];
+}
+
+@end
 
 @interface FootPicker (Navigation)
 - (void)selectFirst;
@@ -138,6 +343,36 @@ edit_key(NSEvent *event)
     return YES;
 }
 
+- (void)drawBackgroundInRect:(NSRect)dirtyRect
+{
+    if (self.separator || self.selected || !self.hovered)
+        return;
+
+    const NSRect pill = NSInsetRect(self.bounds, PAD, 1.0);
+    if (NSIsEmptyRect(pill))
+        return;
+
+    const CGFloat r = MIN(ITEM_RADIUS, NSHeight(pill) / 2.0);
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:r yRadius:r];
+    [[NSColor.labelColor colorWithAlphaComponent:0.065] setFill];
+    [path fill];
+}
+
+- (void)drawSelectionInRect:(NSRect)dirtyRect
+{
+    if (self.separator || self.selectionHighlightStyle == NSTableViewSelectionHighlightStyleNone)
+        return;
+
+    const NSRect pill = NSInsetRect(self.bounds, PAD, 1.0);
+    if (NSIsEmptyRect(pill))
+        return;
+
+    const CGFloat r = MIN(ITEM_RADIUS, NSHeight(pill) / 2.0);
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:r yRadius:r];
+    [NSColor.selectedContentBackgroundColor setFill];
+    [path fill];
+}
+
 - (void)drawRect:(NSRect)dirtyRect
 {
     [super drawRect:dirtyRect];
@@ -148,10 +383,10 @@ edit_key(NSEvent *event)
         const CGFloat scale = app_backing_scale(native);
         const CGFloat px = 1.0 / scale;
         const CGFloat y = floor(NSMidY(self.bounds) * scale) / scale;
-        const CGFloat inset = 17.0;
+        const CGFloat inset = 16.0;
         const CGFloat width = NSWidth(self.bounds) - 2.0 * inset;
         if (width > 0) {
-            [NSColor.separatorColor setFill];
+            [[NSColor.labelColor colorWithAlphaComponent:0.10] setFill];
             NSRectFillUsingOperation(NSMakeRect(inset, y, width, px),
                                      NSCompositingOperationSourceOver);
         }
@@ -163,7 +398,7 @@ edit_key(NSEvent *event)
 
     const CGFloat w = 2.0;
     const CGFloat r = w / 2.0;
-    const CGFloat x = 5.0;
+    const CGFloat x = 3.0;
     const CGFloat h = NSHeight(self.bounds);
     const CGFloat cap = 6.0;
     CGFloat top = 0.0;
@@ -207,7 +442,7 @@ edit_key(NSEvent *event)
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:
         NSMakeRect(x, rect_top, w, rect_bottom - rect_top) xRadius:r yRadius:r];
 
-    [[NSColor.secondaryLabelColor colorWithAlphaComponent:0.42] setFill];
+    [[NSColor.secondaryLabelColor colorWithAlphaComponent:0.38] setFill];
     [path fill];
     [NSGraphicsContext restoreGraphicsState];
 }
@@ -239,12 +474,14 @@ static __weak FootPicker *active_picker;
 @property (nonatomic) CGFloat defaultRowHeight;
 
 @property (nonatomic, readwrite) FootPickerPanel *panel;
+@property (nonatomic) FootPickerSearchBox *searchBox;
 @property (nonatomic, readwrite) NSTextField *field;
-@property (nonatomic) NSBox *line;
-@property (nonatomic) NSScrollView *scroll;
+@property (nonatomic) FootPickerScrollView *scroll;
 @property (nonatomic) NSLayoutConstraint *scrollBottom;
 @property (nonatomic) NSLayoutConstraint *scrollZeroHeight;
 @property (nonatomic, readwrite) NSTableView *table;
+@property (nonatomic) FootPickerTableView *pickerTable;
+@property (nonatomic) BOOL scrollable;
 @property (nonatomic) id sourceCloseObserver;
 
 @property (nonatomic, readwrite) BOOL open;
@@ -285,8 +522,9 @@ static __weak FootPicker *active_picker;
     if (self.panel != nil)
         return;
 
+    const CGFloat empty_height = PAD + SEARCH_HEIGHT + PAD;
     FootPickerPanel *panel = [[self.panelClass alloc]
-        initWithContentRect:NSMakeRect(0, 0, self.preferredWidth, HEADER - 1)
+        initWithContentRect:NSMakeRect(0, 0, self.preferredWidth, empty_height)
                   styleMask:NSWindowStyleMaskBorderless
                     backing:NSBackingStoreBuffered
                       defer:YES];
@@ -313,16 +551,30 @@ static __weak FootPicker *active_picker;
     };
     self.panel = panel;
 
-    NSVisualEffectView *content = [[NSVisualEffectView alloc] init];
-    content.material = NSVisualEffectMaterialMenu;
-    content.state = NSVisualEffectStateActive;
-    content.wantsLayer = YES;
-    content.layer.cornerRadius = 12;
-    content.layer.masksToBounds = YES;
+    FootPickerContentView *content = [[FootPickerContentView alloc] init];
     panel.contentView = content;
 
+    FootPickerSearchBox *searchBox = [[FootPickerSearchBox alloc] init];
+    searchBox.translatesAutoresizingMaskIntoConstraints = NO;
+    self.searchBox = searchBox;
+
+    NSImageView *searchIcon = [[NSImageView alloc] init];
+    NSImage *glass = [NSImage imageWithSystemSymbolName:@"magnifyingglass"
+                               accessibilityDescription:nil];
+    if (glass != nil) {
+        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration
+            configurationWithPointSize:13 weight:NSFontWeightMedium];
+        NSImage *configured = [glass imageWithSymbolConfiguration:cfg];
+        searchIcon.image = configured != nil ? configured : glass;
+    }
+    searchIcon.contentTintColor = [NSColor.secondaryLabelColor colorWithAlphaComponent:0.75];
+    searchIcon.imageScaling = NSImageScaleProportionallyDown;
+    searchIcon.translatesAutoresizingMaskIntoConstraints = NO;
+    [searchIcon setAccessibilityElement:NO];
+    [searchBox addSubview:searchIcon];
+
     NSTextField *field = [[NSTextField alloc] init];
-    field.font = [NSFont systemFontOfSize:18];
+    field.font = [NSFont systemFontOfSize:14];
     field.bordered = NO;
     field.drawsBackground = NO;
     field.focusRingType = NSFocusRingTypeNone;
@@ -335,55 +587,70 @@ static __weak FootPicker *active_picker;
         field.placeholderString = self.placeholderString;
     if (self.fieldAccessibilityLabel.length > 0)
         field.accessibilityLabel = self.fieldAccessibilityLabel;
+    [searchBox addSubview:field];
+    searchBox.field = field;
     self.field = field;
 
-    NSBox *line = [[NSBox alloc] init];
-    line.boxType = NSBoxSeparator;
-    line.translatesAutoresizingMaskIntoConstraints = NO;
-    self.line = line;
-
-    NSTableView *table = [[NSTableView alloc] init];
+    FootPickerTableView *table = [[FootPickerTableView alloc] init];
     table.headerView = nil;
-    table.style = NSTableViewStyleInset;
+    table.style = NSTableViewStylePlain;
+    table.intercellSpacing = NSZeroSize;
     table.rowHeight = self.defaultRowHeight;
     table.backgroundColor = NSColor.clearColor;
     table.allowsEmptySelection = NO;
     table.refusesFirstResponder = YES;  /* Keep keyboard focus in the search field */
+    table.selectionHighlightStyle = NSTableViewSelectionHighlightStyleRegular;
     [self.delegate picker:self configureTable:table];
+    /* Enforce zero vertical intercell spacing so list height matches row heights exactly */
+    table.intercellSpacing = NSMakeSize(table.intercellSpacing.width, 0);
     self.defaultRowHeight = table.rowHeight;
+    table.canHoverRow = ^BOOL(NSInteger row) {
+        FootPicker *strong = weak_self;
+        return strong != nil && ![strong isSeparatorRow:row];
+    };
     table.dataSource = self;
     table.delegate = self;
     table.target = self;
     table.action = @selector(clicked:);
+    self.pickerTable = table;
     self.table = table;
 
-    NSScrollView *scroll = [[NSScrollView alloc] init];
+    FootPickerScrollView *scroll = [[FootPickerScrollView alloc] init];
     scroll.documentView = table;
-    scroll.hasVerticalScroller = YES;
+    scroll.hasVerticalScroller = NO;
+    scroll.hasHorizontalScroller = NO;
+    scroll.scrollerStyle = NSScrollerStyleOverlay;
+    scroll.verticalScrollElasticity = NSScrollElasticityNone;
+    scroll.horizontalScrollElasticity = NSScrollElasticityNone;
+    scroll.scrollingEnabled = NO;
     scroll.drawsBackground = NO;
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
     self.scroll = scroll;
 
-    for (NSView *view in @[field, line, scroll])
-        [content addSubview:view];
+    [content addSubview:searchBox];
+    [content addSubview:scroll];
 
     self.scrollBottom = [scroll.bottomAnchor
-        constraintEqualToAnchor:content.bottomAnchor constant:-MARGIN];
+        constraintEqualToAnchor:content.bottomAnchor constant:-PAD];
     self.scrollZeroHeight = [scroll.heightAnchor constraintEqualToConstant:0];
-    line.hidden = YES;
     scroll.hidden = YES;
 
     [NSLayoutConstraint activateConstraints:@[
-        [field.centerYAnchor constraintEqualToAnchor:content.topAnchor constant:(HEADER - 1) / 2.0],
-        [field.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:18],
-        [field.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-18],
+        [searchBox.topAnchor constraintEqualToAnchor:content.topAnchor constant:PAD],
+        [searchBox.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:PAD],
+        [searchBox.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-PAD],
+        [searchBox.heightAnchor constraintEqualToConstant:SEARCH_HEIGHT],
 
-        [line.topAnchor constraintEqualToAnchor:content.topAnchor constant:HEADER - 1],
-        [line.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
-        [line.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
-        [line.heightAnchor constraintEqualToConstant:1],
+        [searchIcon.leadingAnchor constraintEqualToAnchor:searchBox.leadingAnchor constant:10],
+        [searchIcon.centerYAnchor constraintEqualToAnchor:searchBox.centerYAnchor],
+        [searchIcon.widthAnchor constraintEqualToConstant:15],
+        [searchIcon.heightAnchor constraintEqualToConstant:15],
 
-        [scroll.topAnchor constraintEqualToAnchor:line.bottomAnchor constant:MARGIN],
+        [field.leadingAnchor constraintEqualToAnchor:searchIcon.trailingAnchor constant:7],
+        [field.trailingAnchor constraintEqualToAnchor:searchBox.trailingAnchor constant:-10],
+        [field.centerYAnchor constraintEqualToAnchor:searchBox.centerYAnchor],
+
+        [scroll.topAnchor constraintEqualToAnchor:searchBox.bottomAnchor constant:LIST_GAP],
         [scroll.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
         self.scrollZeroHeight,
@@ -435,27 +702,44 @@ static __weak FootPicker *active_picker;
 {
     const NSInteger total = [self.delegate numberOfRowsInPicker:self];
     NSUInteger entry_rows = 0;
-    NSInteger last_row = -1;
+    CGFloat total_height = 0;
+    CGFloat visible_height = 0;
+    BOOL capped = NO;
+
     for (NSInteger r = 0; r < total; r++) {
-        if (![self isSeparatorRow:r]) {
+        const BOOL sep = [self isSeparatorRow:r];
+        const CGFloat rh = sep ? SEPARATOR_HEIGHT : self.defaultRowHeight;
+        total_height += rh;
+        if (!capped && !sep) {
             entry_rows++;
-            last_row = r;
+            visible_height = total_height;
             if (entry_rows >= self.maxRows)
-                break;
+                capped = YES;
         }
     }
 
-    const CGFloat list = last_row >= 0
-        ? NSMaxY([self.table rectOfRow:last_row]) + NSMinY([self.table rectOfRow:0]) : 0;
-    CGFloat height = entry_rows > 0 ? HEADER + 2 * MARGIN + list : HEADER - 1;
+    const CGFloat empty_height = PAD + SEARCH_HEIGHT + PAD;
+    CGFloat height = entry_rows > 0
+        ? PAD + SEARCH_HEIGHT + LIST_GAP + visible_height + PAD
+        : empty_height;
 
-    self.line.hidden = entry_rows == 0;
     self.scroll.hidden = entry_rows == 0;
 
     /* Clamp to the active screen's visible frame (borderless panels aren't clamped by AppKit) */
     const NSRect bounds = self.visibleBounds;
-    if (!NSIsEmptyRect(bounds) && height > NSHeight(bounds))
+    BOOL screen_clamped = NO;
+    if (!NSIsEmptyRect(bounds) && height > NSHeight(bounds)) {
         height = NSHeight(bounds);
+        screen_clamped = YES;
+    }
+
+    const BOOL scrollable = entry_rows > 0 &&
+        (total_height > visible_height + 0.5 || screen_clamped);
+    self.scrollable = scrollable;
+    self.scroll.scrollingEnabled = scrollable;
+    self.scroll.hasVerticalScroller = scrollable;
+    self.scroll.verticalScrollElasticity = scrollable
+        ? NSScrollElasticityAllowed : NSScrollElasticityNone;
 
     NSRect frame = self.anchorFrame;
     frame.origin.y = NSMaxY(frame) - height;
@@ -483,6 +767,12 @@ static __weak FootPicker *active_picker;
 
     if (entry_rows > 0)
         self.scrollBottom.active = YES;
+
+    [self.panel.contentView layoutSubtreeIfNeeded];
+    if (!scrollable) {
+        [self.scroll.contentView scrollToPoint:NSZeroPoint];
+        [self.scroll reflectScrolledClipView:self.scroll.contentView];
+    }
 
     [self.panel invalidateShadow];
 }
@@ -566,6 +856,7 @@ static __weak FootPicker *active_picker;
 
 - (void)reloadSelectingRow:(NSInteger)targetRow
 {
+    [self.pickerTable clearHover];
     [self.table reloadData];
     const NSInteger total = [self.delegate numberOfRowsInPicker:self];
     NSInteger sel = -1;
@@ -585,7 +876,7 @@ static __weak FootPicker *active_picker;
                 byExtendingSelection:NO];
     }
     [self layoutPanel];
-    if (sel >= 0)
+    if (sel >= 0 && self.scrollable)
         [self.table scrollRowToVisible:sel];
 }
 
@@ -613,6 +904,7 @@ static __weak FootPicker *active_picker;
     [self.panel.undoManager removeAllActions];
 
     /* Clear the table while open == NO BEFORE the delegate releases its backing model */
+    [self.pickerTable clearHover];
     [self.table reloadData];
     id<FootPickerDelegate> d = self.delegate;
     if ([d respondsToSelector:@selector(pickerDidClose:)])
@@ -682,9 +974,11 @@ static __weak FootPicker *active_picker;
     [NSObject cancelPreviousPerformRequestsWithTarget:self
                                              selector:@selector(announceFiltered)
                                                object:nil];
+    [self.pickerTable clearHover];
     [self.table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row]
             byExtendingSelection:NO];
-    [self.table scrollRowToVisible:row];
+    if (self.scrollable)
+        [self.table scrollRowToVisible:row];
     [self announceWithCount:NO priority:NSAccessibilityPriorityHigh];
 }
 
@@ -829,12 +1123,14 @@ static __weak FootPicker *active_picker;
 
     if ([self isSeparatorRow:row]) {
         view.separator = YES;
+        view.hovered = NO;
         view.splitPos = FootPickerSplitNone;
         view.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
         view.accessibilityElement = NO;
         view.accessibilityHidden = YES;
     } else {
         view.separator = NO;
+        view.hovered = (row == self.pickerTable.hoveredRow);
         id<FootPickerDelegate> d = self.delegate;
         view.splitPos = [d respondsToSelector:@selector(picker:splitPositionForRow:)]
             ? [d picker:self splitPositionForRow:row] : FootPickerSplitNone;

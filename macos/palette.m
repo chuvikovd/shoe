@@ -17,7 +17,7 @@
  * open).
  */
 
-#define WIDTH 560
+#define WIDTH 480
 #define MIN_WIDTH 280
 #define MAX_ROWS 12
 
@@ -203,16 +203,20 @@ cell_view(NSTableView *table, NSString *identifier, NSTextAlignment alignment)
     cell = [[NSTableCellView alloc] init];
     cell.identifier = identifier;
 
+    const BOOL right = (alignment == NSTextAlignmentRight);
     NSTextField *label = [NSTextField labelWithString:@""];
     label.alignment = alignment;
+    label.font = right
+        ? [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightRegular]
+        : [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
     label.lineBreakMode = NSLineBreakByTruncatingTail;
     label.translatesAutoresizingMaskIntoConstraints = NO;
     [cell addSubview:label];
     cell.textField = label;
 
     [NSLayoutConstraint activateConstraints:@[
-        [label.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor],
-        [label.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor],
+        [label.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:right ? 4 : 18],
+        [label.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:right ? -18 : -8],
         [label.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
     ]];
     return cell;
@@ -286,7 +290,7 @@ palette_run(FootCommand *command)
                                            maxRows:MAX_ROWS];
     _picker.accessibilityTitle = @"Command Palette";
     _picker.fieldAccessibilityLabel = @"Filter commands";
-    _picker.placeholderString = @"Command, setting, machine or theme";
+    _picker.placeholderString = @"Search commands…";
     return self;
 }
 
@@ -297,11 +301,12 @@ palette_run(FootCommand *command)
     [table addTableColumn:title];
 
     NSTableColumn *keys = [[NSTableColumn alloc] initWithIdentifier:@"shortcut"];
-    keys.width = keys.minWidth = keys.maxWidth = 80;
+    keys.width = keys.minWidth = keys.maxWidth = 96;
     keys.resizingMask = NSTableColumnNoResizing;
     [table addTableColumn:keys];
 
-    table.rowHeight = 28;
+    table.rowHeight = 30;
+    table.intercellSpacing = NSZeroSize;
     table.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
     table.accessibilityLabel = @"Commands";
 }
@@ -377,7 +382,7 @@ palette_run(FootCommand *command)
     self.picker.accessibilityTitle = prompt != nil ? prompt : @"Command Palette";
     self.picker.fieldAccessibilityLabel = prompt != nil ? prompt : @"Filter commands";
     self.picker.placeholderString = prompt != nil
-        ? prompt : @"Command, setting, machine or theme";
+        ? prompt : @"Search commands…";
 
     [self.picker openOverWindow:window];
 }

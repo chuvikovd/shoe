@@ -107,26 +107,33 @@ visible_floating_panel(void)
     return nil;
 }
 
+static NSView *
+find_subview_of_class(NSView *root, Class cls)
+{
+    if (root == nil)
+        return nil;
+    for (NSView *v in root.subviews) {
+        if ([v isKindOfClass:cls])
+            return v;
+        NSView *nested = find_subview_of_class(v, cls);
+        if (nested != nil)
+            return nested;
+    }
+    return nil;
+}
+
 static NSTextField *
 panel_field(NSWindow *panel)
 {
-    for (NSView *v in panel.contentView.subviews) {
-        if ([v isKindOfClass:[NSTextField class]])
-            return (NSTextField *)v;
-    }
-    return nil;
+    return (NSTextField *)find_subview_of_class(panel.contentView, [NSTextField class]);
 }
 
 static NSTableView *
 panel_table(NSWindow *panel)
 {
-    for (NSView *v in panel.contentView.subviews) {
-        if ([v isKindOfClass:[NSScrollView class]]) {
-            NSView *doc = ((NSScrollView *)v).documentView;
-            if ([doc isKindOfClass:[NSTableView class]])
-                return (NSTableView *)doc;
-        }
-    }
+    NSScrollView *scroll = (NSScrollView *)find_subview_of_class(panel.contentView, [NSScrollView class]);
+    if (scroll != nil && [scroll.documentView isKindOfClass:[NSTableView class]])
+        return (NSTableView *)scroll.documentView;
     return nil;
 }
 
@@ -410,7 +417,8 @@ capture_window(NSWindow *win, NSString *outPath, BOOL padded)
             pad + (pf.origin.y - wf.origin.y),
             pf.size.width,
             pf.size.height);
-        const CGFloat panelRadius = 12.0;
+        const CGFloat panelRadius = panel.contentView.layer.cornerRadius > 0
+            ? panel.contentView.layer.cornerRadius : 18.0;
         CGPathRef panelClip = rounded_rect_path(panelRect, panelRadius);
 
         /* Snapshot underlying canvas so we can blur it for authentic macOS frosted glass */

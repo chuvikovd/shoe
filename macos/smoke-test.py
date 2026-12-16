@@ -1542,13 +1542,13 @@ class Tests:
                 time.sleep(.1)
 
             # Unified picker editing & empty-results layout (Cmd+A ASCII & Cyrillic,
-            # Opt+Left, Cmd+Delete, Cmd+Z after reopen, 51pt empty height)
+            # Opt+Left, Cmd+Delete, Cmd+Z after reopen, 50pt empty height)
             t.perform('paletteEditTest')
             epath = os.path.join(t.tmp, 'palette_edit')
             wait_for(epath)
             with open(epath) as f:
                 ed = json.load(f)
-            if (abs(ed.get('emptyHeight', 0) - 51) > 0.5 or
+            if (abs(ed.get('emptyHeight', 0) - 50) > 0.5 or
                     not ed.get('handledA') or
                     ed.get('selectAllLoc') != 0 or ed.get('selectAllLen') != 11 or
                     not ed.get('handledCyrA') or
@@ -1646,10 +1646,13 @@ class Tests:
             if [r.get('splitPos') for r in rows if not r.get('separator')] != [1, 3, 0, 0]:
                 raise Failure(f'switcher: unexpected split rail positions: {rows!r}')
             if ([r.get('scope') for r in rows if not r.get('separator')] !=
-                    ['Split in current tab', '', '', 'Other window']):
+                    ['Split in current tab', 'Current terminal', '', 'Other window']):
                 raise Failure(f'switcher: unexpected scope indicators: {rows!r}')
-            if rows[1].get('status') != 'working · current':
-                raise Failure(f'switcher: current label hidden behind status: {rows[1]!r}')
+            if rows[1].get('status') != 'working':
+                raise Failure(f'switcher: unexpected status on current row: {rows[1]!r}')
+            if (state.get('scrollable') or state.get('overflow', 1) > 0.5 or
+                    state.get('maxClipY', 1) > 0.5):
+                raise Failure(f'switcher: short list should not scroll or shift: {state!r}')
 
             # Empty switcher starts on current terminal -> Return closes it and keeps focus there
             t.perform('switcher')
@@ -1744,6 +1747,9 @@ class Tests:
                     entries_ten[9].get('title') != 'delta-win' or
                     entries_ten[9].get('key') != '⌘0'):
                 raise Failure(f'switcher: unexpected 10-entry state: {entries_ten!r}')
+            if (ten_state.get('scrollable') or ten_state.get('overflow', 1) > 0.5 or
+                    ten_state.get('maxClipY', 1) > 0.5):
+                raise Failure(f'switcher: 10-entry exact-fit list should not scroll: {ten_state!r}')
             t.perform('switcherKey 0')
             wait_focus('delta-win')
             t.perform('switcherKey 9')
@@ -1766,9 +1772,12 @@ class Tests:
                 if time.time() > deadline or t.foot.poll() is not None:
                     raise Failure(f'switcher: expected 11 terminals after closing delta-win, got {ls()}')
                 time.sleep(.05)
-            after_close = [r.get('title') for r in inspect()['rows'] if not r.get('separator')]
+            after_state = inspect()
+            after_close = [r.get('title') for r in after_state['rows'] if not r.get('separator')]
             if after_close[-2:] != ['delta-tab-2', 'epsilon-win']:
                 raise Failure(f'switcher: closing first tab reordered windows: {after_close!r}')
+            if not after_state.get('scrollable'):
+                raise Failure(f'switcher: 11-entry list should enable scrolling: {after_state!r}')
 
             # Also reachable via shoe @ commands with Cmd+P shortcut
             cmds = {line.split('\t')[0]: (line.split('\t') + [''])[1]

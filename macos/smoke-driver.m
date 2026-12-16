@@ -227,6 +227,21 @@ drag_selection(NSView *view)
     [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
 }
 
+static NSView *
+find_subview_of_class(NSView *root, Class cls)
+{
+    if (root == nil)
+        return nil;
+    for (NSView *view in root.subviews) {
+        if ([view isKindOfClass:cls])
+            return view;
+        NSView *nested = find_subview_of_class(view, cls);
+        if (nested != nil)
+            return nested;
+    }
+    return nil;
+}
+
 /* 'open': View > Command Palette first; else it's open (e.g. to choose a command for a shortcut) */
 static void
 palette(NSString *text, BOOL open)
@@ -238,19 +253,17 @@ palette(NSString *text, BOOL open)
         if (![NSStringFromClass([window class]) isEqualToString:@"FootPalettePanel"])
             continue;
 
-        for (NSView *view in window.contentView.subviews) {
-            if (![view isKindOfClass:[NSTextField class]])
-                continue;
+        NSTextField *field = (NSTextField *)find_subview_of_class(window.contentView, [NSTextField class]);
+        if (field == nil)
+            continue;
 
-            NSTextField *field = (NSTextField *)view;
-            id<NSTextFieldDelegate> delegate = field.delegate;
-            field.stringValue = text;
-            [delegate controlTextDidChange:
-                [NSNotification notificationWithName:NSControlTextDidChangeNotification object:field]];
-            [delegate control:field textView:(NSTextView *)field.currentEditor
-                doCommandBySelector:@selector(insertNewline:)];
-            return;
-        }
+        id<NSTextFieldDelegate> delegate = field.delegate;
+        field.stringValue = text;
+        [delegate controlTextDidChange:
+            [NSNotification notificationWithName:NSControlTextDidChangeNotification object:field]];
+        [delegate control:field textView:(NSTextView *)field.currentEditor
+            doCommandBySelector:@selector(insertNewline:)];
+        return;
     }
 
     fprintf(stderr, "smoke-driver: no command palette\n");
@@ -275,13 +288,7 @@ palette_edit_test(void)
         return;
     }
 
-    NSTextField *field = nil;
-    for (NSView *view in panel.contentView.subviews) {
-        if ([view isKindOfClass:[NSTextField class]]) {
-            field = (NSTextField *)view;
-            break;
-        }
-    }
+    NSTextField *field = (NSTextField *)find_subview_of_class(panel.contentView, [NSTextField class]);
     if (field == nil) {
         write_json(@"palette_edit", @{@"error": @"no field"});
         return;
@@ -291,7 +298,7 @@ palette_edit_test(void)
     [panel makeFirstResponder:field];
     editor = (NSTextView *)panel.firstResponder;
 
-    /* 1. Empty-results panel collapses cleanly to header height (51 pt) */
+    /* 1. Empty-results panel collapses cleanly to header height (50 pt) */
     [editor setString:@"zzzz-no-match-zzzz"];
     [field.delegate controlTextDidChange:
         [NSNotification notificationWithName:NSControlTextDidChangeNotification object:field]];
@@ -426,23 +433,15 @@ ensure_switcher_open(void)
 static NSTextField *
 switcher_field(NSWindow *panel)
 {
-    for (NSView *view in panel.contentView.subviews) {
-        if ([view isKindOfClass:[NSTextField class]])
-            return (NSTextField *)view;
-    }
-    return nil;
+    return (NSTextField *)find_subview_of_class(panel.contentView, [NSTextField class]);
 }
 
 static NSTableView *
 switcher_table(NSWindow *panel)
 {
-    for (NSView *view in panel.contentView.subviews) {
-        if ([view isKindOfClass:[NSScrollView class]]) {
-            NSView *doc = ((NSScrollView *)view).documentView;
-            if ([doc isKindOfClass:[NSTableView class]])
-                return (NSTableView *)doc;
-        }
-    }
+    NSScrollView *scroll = (NSScrollView *)find_subview_of_class(panel.contentView, [NSScrollView class]);
+    if (scroll != nil && [scroll.documentView isKindOfClass:[NSTableView class]])
+        return (NSTableView *)scroll.documentView;
     return nil;
 }
 
@@ -567,11 +566,30 @@ switcher_inspect(NSString *query)
     }
 
     const NSInteger sel = table.selectedRow;
+    NSScrollView *scroll = table.enclosingScrollView;
+    const BOOL scrollable = scroll != nil && scroll.hasVerticalScroller;
+    const CGFloat overflow = scroll != nil
+        ? MAX(0.0, NSHeight(table.frame) - NSHeight(scroll.contentView.bounds)) : 0.0;
+    CGFloat max_clip_y = scroll != nil ? fabs(scroll.contentView.bounds.origin.y) : 0.0;
+
+    /* Verify keyboard traversal across short lists never shifts the clip origin */
+    if (!scrollable && table.numberOfRows > 1) {
+        for (NSInteger i = 0; i < table.numberOfRows; i++) {
+            [delegate control:field textView:(NSTextView *)field.currentEditor
+                doCommandBySelector:@selector(moveDown:)];
+            if (scroll != nil)
+                max_clip_y = MAX(max_clip_y, fabs(scroll.contentView.bounds.origin.y));
+        }
+    }
+
     close_switcher_panel(panel);
 
     write_json(@"switcher_state", @{
         @"selected": @(sel),
         @"rows": rows,
+        @"scrollable": @(scrollable),
+        @"overflow": @(overflow),
+        @"maxClipY": @(max_clip_y),
     });
 }
 
