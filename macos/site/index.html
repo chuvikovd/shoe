@@ -823,11 +823,12 @@ try {
   top: 46px;
   left: 50%;
   transform: translateX(-50%);
-  width: min(560px, calc(100% - 28px));
+  width: min(500px, calc(100% - 28px));
+  padding: 8px;
   overflow: hidden;
-  border-radius: 13px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(34, 34, 39, 0.84);
+  border-radius: 18px;
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(34, 34, 39, 0.86);
   backdrop-filter: blur(22px) saturate(1.25);
   -webkit-backdrop-filter: blur(22px) saturate(1.25);
   box-shadow: 0 28px 64px -14px rgba(0, 0, 0, 0.72), 0 0 0 0.5px rgba(0, 0, 0, 0.45);
@@ -836,24 +837,37 @@ try {
   z-index: 3;
 }
 .sw-panel[hidden] { display: none; }
+.sw-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.075);
+  border: 0.5px solid rgba(255, 255, 255, 0.06);
+}
+.sw-search-icon {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.48);
+}
 .sw-panel input {
   display: block;
   width: 100%;
-  height: 50px;
-  padding: 0 18px;
+  height: 100%;
+  padding: 0;
   border: 0;
   outline: 0;
   background: transparent;
   color: #f4f4f5;
   font-family: var(--sans);
-  font-size: 16px;
+  font-size: 14px;
   caret-color: #0a84ff;
 }
 .sw-panel input::placeholder { color: rgba(255, 255, 255, 0.38); }
 .sw-list {
   margin: 0;
-  padding: 6px 8px 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 6px 0 0;
   list-style: none;
 }
 .sw-list:empty { display: none; }
@@ -862,27 +876,28 @@ try {
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 8px 10px 8px 14px;
-  border-radius: 8px;
+  min-height: 42px;
+  padding: 5px 10px 5px 9px;
+  border-radius: 10px;
   cursor: pointer;
   transition: background-color 0.1s ease;
 }
 .sw-row:hover:not([aria-selected="true"]) {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.065);
 }
 .sw-row[aria-selected="true"] {
-  background: rgba(255, 255, 255, 0.14);
+  background: #0059d1;
 }
 .sw-rail {
   position: absolute;
-  left: 5px;
+  left: -5px;
   width: 2px;
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.24);
   border-radius: 2px;
   pointer-events: none;
 }
-.sw-rail-top { top: 8px; bottom: -2px; }
-.sw-rail-bottom { top: -2px; bottom: 8px; }
+.sw-rail-top { top: 6px; bottom: 0; }
+.sw-rail-bottom { top: 0; bottom: 6px; }
 .sw-icon {
   position: relative;
   width: 24px;
@@ -939,10 +954,12 @@ try {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sw-row[aria-selected="true"] .sw-sub { color: rgba(255, 255, 255, 0.8); }
 .sw-meta {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
+  justify-content: center;
   gap: 2px;
   flex-shrink: 0;
 }
@@ -950,21 +967,23 @@ try {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   color: rgba(255, 255, 255, 0.56);
   font-variant-numeric: tabular-nums;
 }
-.sw-row[aria-selected="true"] .sw-keys { color: rgba(255, 255, 255, 0.85); }
+.sw-check { color: #0a84ff; }
+.sw-row[aria-selected="true"] .sw-check { color: rgba(255, 255, 255, 0.92); }
+.sw-row[aria-selected="true"] .sw-keys { color: rgba(255, 255, 255, 0.88); }
 .sw-state {
   font-size: 11px;
   font-weight: 500;
   line-height: 1.25;
 }
-.sw-state-cur { color: rgba(255, 255, 255, 0.86); }
 .sw-state-wait { color: #f59e0b; }
 .sw-state-work { color: rgba(255, 255, 255, 0.55); font-variant-numeric: tabular-nums; }
 .sw-state-err { color: #f87171; }
+.sw-row[aria-selected="true"] .sw-state { color: #fff; }
 
 .sw-reset {
   margin-left: auto;
@@ -1143,13 +1162,14 @@ try {
 
 .palette {
   position: absolute;
-  top: 52px;
+  top: 48px;
   left: 50%;
   transform: translateX(-50%);
-  width: min(480px, calc(100% - 28px));
+  width: min(460px, calc(100% - 28px));
+  padding: 8px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--t-fg) 16%, transparent);
-  border-radius: 12px;
+  border: 0.5px solid color-mix(in srgb, var(--t-fg) 16%, transparent);
+  border-radius: 18px;
   background: color-mix(in srgb, color-mix(in srgb, var(--t-fg) 10%, var(--t-bg)) 88%, transparent);
   backdrop-filter: blur(20px) saturate(1.2);
   -webkit-backdrop-filter: blur(20px) saturate(1.2);
@@ -1158,25 +1178,38 @@ try {
   font-family: var(--sans);
   font-size: 13px;
 }
+.pal-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--t-fg) 7.5%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--t-fg) 6%, transparent);
+}
+.pal-search-icon {
+  flex-shrink: 0;
+  opacity: 0.52;
+}
 .palette input {
   display: block;
   width: 100%;
-  height: 46px;
-  padding: 0 16px;
+  height: 100%;
+  padding: 0;
   border: 0;
   outline: 0;
   background: transparent;
   color: inherit;
-  font-size: 16px;
-  caret-color: currentColor;
+  font-size: 14px;
+  caret-color: #0a84ff;
 }
 .palette input::placeholder { color: color-mix(in srgb, var(--t-fg) 45%, transparent); }
 .palette ul {
-  max-height: calc(7 * 30px + 12px);
+  max-height: calc(7 * 30px + 6px);
   margin: 0;
-  padding: 6px;
+  padding: 6px 0 0;
   overflow-y: auto;
-  border-top: 1px solid color-mix(in srgb, var(--t-fg) 12%, transparent);
   list-style: none;
 }
 .palette ul:empty { display: none; }
@@ -1186,7 +1219,7 @@ try {
   gap: 12px;
   height: 30px;
   padding-inline: 10px;
-  border-radius: 6px;
+  border-radius: 10px;
   cursor: pointer;
 }
 .palette li span:first-child {
@@ -1205,13 +1238,13 @@ try {
   opacity: 0.6;
 }
 .palette li:hover:not([aria-selected="true"]) {
-  background: color-mix(in srgb, var(--t-fg) 7%, transparent);
+  background: color-mix(in srgb, var(--t-fg) 6.5%, transparent);
 }
 .palette li[aria-selected="true"] {
-  background: color-mix(in srgb, var(--t-fg) 15%, transparent);
-  color: var(--t-fg);
+  background: #0059d1;
+  color: #fff;
 }
-.palette li[aria-selected="true"] span:last-child { opacity: 0.72; }
+.palette li[aria-selected="true"] span:last-child { opacity: 0.85; }
 
 .play-toolbar {
   display: flex;
@@ -1843,7 +1876,10 @@ try {
           <div class="sw-workspace" id="sw-workspace"></div>
 
           <div class="sw-panel" id="sw-panel">
-            <input id="sw-in" placeholder="Switch terminal by title, folder, host, program or status" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" role="combobox" aria-label="Switch terminal" aria-expanded="true" aria-controls="sw-list" aria-autocomplete="list">
+            <div class="sw-search">
+              <svg class="sw-search-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+              <input id="sw-in" placeholder="Switch terminal…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" role="combobox" aria-label="Switch terminal" aria-expanded="true" aria-controls="sw-list" aria-autocomplete="list">
+            </div>
             <ul class="sw-list" id="sw-list" role="listbox" aria-label="Open terminals"></ul>
           </div>
         </div>
@@ -1961,7 +1997,10 @@ try {
             <pre class="term" id="pal-ini"><span><b class="prompt">~ ❯</b> grep -v '^#' ~/.config/shoe/shoe.ini</span><span>[main]</span><span>font=monospace:size=13</span><span>pad=8x8</span><span>[cursor]</span><span>style=block</span><span>blink=no</span><span><b class="prompt">~ ❯</b> </span></pre>
           </div>
           <div class="palette" id="palette">
-            <input id="pal-in" placeholder="Type beam, nord, 16 pt, split…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" role="combobox" aria-label="Command palette" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list">
+            <div class="pal-search">
+              <svg class="pal-search-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+              <input id="pal-in" placeholder="Type beam, nord, 16 pt, split…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" role="combobox" aria-label="Command palette" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list">
+            </div>
             <ul id="pal-list" role="listbox" aria-label="Commands"></ul>
           </div>
         </div>
@@ -2630,6 +2669,7 @@ try {
       agy: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.6 12.6 8 3.2l4.4 9.4M5.3 9.4h5.4"/></svg>',
       build: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.7 3.4a3.2 3.2 0 0 0-3.9 4.2L3 10.4a1.2 1.2 0 0 0 1.7 1.7l2.8-2.8a3.2 3.2 0 0 0 4.2-3.9l-1.8 1.8-1.6-1.6 1.4-2.2z"/></svg>'
     };
+    const CHECK_SVG = '<svg class="sw-check" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.6 6.4 11.8 12.8 4.4"/></svg>';
     const SPLIT_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2"/><line x1="8" y1="3" x2="8" y2="13"/></svg>';
     const RING_SVG = '<svg class="sw-badge-ring" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="1.8"/><circle cx="6" cy="6" r="4.5" fill="none" stroke="#e4e4e7" stroke-width="1.8" stroke-dasharray="19.2 28.3" stroke-linecap="round" transform="rotate(-90 6 6)"/></svg>';
 
@@ -2791,15 +2831,14 @@ try {
         else if (it.status === 'err') badge = '<span class="sw-icon-badge err" aria-hidden="true">×</span>';
         else if (it.status === 'work') badge = `<span class="sw-icon-badge work" aria-hidden="true">${RING_SVG}</span>`;
         let stateHtml = '';
-        if (isCur) stateHtml = '<span class="sw-state sw-state-cur">current</span>';
-        else if (it.status === 'wait') stateHtml = `<span class="sw-state sw-state-wait">${it.stateText}</span>`;
+        if (it.status === 'wait') stateHtml = `<span class="sw-state sw-state-wait">${it.stateText}</span>`;
         else if (it.status === 'work') stateHtml = `<span class="sw-state sw-state-work">${it.stateText}</span>`;
         else if (it.status === 'err') stateHtml = `<span class="sw-state sw-state-err">${it.stateText}</span>`;
-        const splitGlyph = it.split && !isCur ? SPLIT_SVG : '';
+        const scopeGlyph = isCur ? CHECK_SVG : (it.split ? SPLIT_SVG : '');
         li.innerHTML =
           `${rail}<span class="sw-icon sw-icon-${it.icon}">${ICON_SVGS[it.icon]}${badge}</span>` +
           `<span class="sw-text"><span class="sw-title">${it.title}</span><span class="sw-sub">${it.sub}</span></span>` +
-          `<span class="sw-meta"><span class="sw-keys">${splitGlyph}<span>⌘${it.slot}</span></span>${stateHtml}</span>`;
+          `<span class="sw-meta"><span class="sw-keys">${scopeGlyph}<span>⌘${it.slot}</span></span>${stateHtml}</span>`;
         li.addEventListener('click', () => jumpTo(it.id, true));
         return li;
       }));
