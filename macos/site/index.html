@@ -651,6 +651,355 @@ try {
   color: var(--ink-2);
 }
 
+/* ---------- SWITCH TERMINAL INTERACTIVE SHOWCASE ---------- */
+.sw-stage {
+  margin-top: 44px;
+}
+.sw-win {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid rgba(10, 10, 10, 0.14);
+  background: #0a0a0b;
+  color: #e4e4e7;
+  box-shadow: 0 36px 84px -32px rgba(0, 0, 0, 0.28), 0 4px 18px -6px rgba(0, 0, 0, 0.1);
+}
+[data-mode="dark"] .sw-win {
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow: 0 40px 90px -24px rgba(0, 0, 0, 0.72);
+}
+.sw-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 12px 0 14px;
+  background: #141417;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  user-select: none;
+}
+.sw-lights {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.sw-lights i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+.sw-lights i:nth-child(1) { background: #ff5f57; }
+.sw-lights i:nth-child(2) { background: #febc2e; }
+.sw-lights i:nth-child(3) { background: #28c840; }
+.sw-tb-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #a1a1aa;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.sw-tb-btn:hover { background: rgba(255, 255, 255, 0.08); color: #f4f4f5; }
+.sw-tb-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 0 0 1.5px #141417;
+}
+.sw-tb-dot[hidden] { display: none; }
+.sw-tabtrack {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.sw-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.56);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  min-width: 0;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+.sw-tab:hover { color: rgba(255, 255, 255, 0.84); }
+.sw-tab.is-active {
+  background: rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.96);
+  font-weight: 600;
+}
+.sw-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sw-tab-acc {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.44);
+}
+.sw-tab.is-active .sw-tab-acc { color: rgba(255, 255, 255, 0.62); }
+.sw-badge-dot { width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; }
+.sw-badge-err { color: #f87171; font-size: 11px; font-weight: 700; line-height: 1; }
+.sw-badge-ring { width: 10px; height: 10px; display: block; color: #d4d4d8; }
+
+.sw-body {
+  position: relative;
+  height: 468px;
+  background: #0a0a0b;
+}
+.sw-workspace {
+  display: flex;
+  height: 100%;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.sw-pane {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 20px 24px;
+  margin: 0;
+  overflow: hidden;
+  color: #d4d4d8;
+  opacity: 0.62;
+  transition: opacity 0.2s ease, background-color 0.2s ease;
+}
+.sw-pane + .sw-pane {
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+.sw-pane.is-focused {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.012);
+}
+.sw-pane .dim { color: #71717a; }
+.sw-pane .kw { color: #bb9af7; }
+.sw-pane .fn { color: #7aa2f7; }
+.sw-pane .str { color: #9ece6a; }
+.sw-pane .ok { color: #9ece6a; }
+.sw-pane .warn { color: #f59e0b; }
+.sw-pane .err { color: #f7768e; }
+.sw-pane .cy { color: #3a95ab; }
+.sw-pane .b { color: #f4f4f5; font-weight: 600; }
+
+.sw-panel {
+  position: absolute;
+  top: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 28px));
+  overflow: hidden;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(34, 34, 39, 0.84);
+  backdrop-filter: blur(22px) saturate(1.25);
+  -webkit-backdrop-filter: blur(22px) saturate(1.25);
+  box-shadow: 0 28px 64px -14px rgba(0, 0, 0, 0.72), 0 0 0 0.5px rgba(0, 0, 0, 0.45);
+  font-family: var(--sans);
+  color: #f4f4f5;
+  z-index: 3;
+}
+.sw-panel[hidden] { display: none; }
+.sw-panel input {
+  display: block;
+  width: 100%;
+  height: 50px;
+  padding: 0 18px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #f4f4f5;
+  font-family: var(--sans);
+  font-size: 16px;
+  caret-color: #0a84ff;
+}
+.sw-panel input::placeholder { color: rgba(255, 255, 255, 0.38); }
+.sw-list {
+  margin: 0;
+  padding: 6px 8px 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  list-style: none;
+}
+.sw-list:empty { display: none; }
+.sw-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+.sw-row:hover:not([aria-selected="true"]) {
+  background: rgba(255, 255, 255, 0.06);
+}
+.sw-row[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.14);
+}
+.sw-rail {
+  position: absolute;
+  left: 5px;
+  width: 2px;
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.sw-rail-top { top: 8px; bottom: -2px; }
+.sw-rail-bottom { top: -2px; bottom: 8px; }
+.sw-icon {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: #fff;
+}
+.sw-icon-ed { background: linear-gradient(180deg, #3b82f6, #2563eb); }
+.sw-icon-term { background: linear-gradient(180deg, #52525b, #3f3f46); }
+.sw-icon-claude { background: linear-gradient(180deg, #e07a5f, #c96442); }
+.sw-icon-agy { background: linear-gradient(180deg, #6379ff, #4357e8); }
+.sw-icon-build { background: linear-gradient(180deg, #f59e0b, #d97706); }
+.sw-icon-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 0 2px #26262b;
+  font-size: 7px;
+  font-weight: 800;
+  line-height: 1;
+}
+.sw-icon-badge.wait { background: #f59e0b; }
+.sw-icon-badge.err { background: #ef4444; color: #fff; }
+.sw-icon-badge.work { background: #26262b; box-shadow: none; top: -4px; right: -4px; width: 12px; height: 12px; }
+.sw-text {
+  flex: 1;
+  min-width: 0;
+}
+.sw-title {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #f4f4f5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sw-sub {
+  display: block;
+  margin-top: 1px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, 0.52);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sw-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.sw-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.56);
+  font-variant-numeric: tabular-nums;
+}
+.sw-row[aria-selected="true"] .sw-keys { color: rgba(255, 255, 255, 0.85); }
+.sw-state {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+.sw-state-cur { color: rgba(255, 255, 255, 0.86); }
+.sw-state-wait { color: #f59e0b; }
+.sw-state-work { color: rgba(255, 255, 255, 0.55); font-variant-numeric: tabular-nums; }
+.sw-state-err { color: #f87171; }
+
+.sw-reset {
+  margin-left: auto;
+}
+
+.sw-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin-top: 32px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.sw-fact {
+  background: var(--page-bg);
+  padding: 22px 22px 24px;
+}
+.sw-fact-k {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.sw-fact-t {
+  margin-top: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.sw-fact-d {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
 /* ---------- PERFORMANCE METRICS ---------- */
 .stat-grid {
   display: grid;
@@ -1128,6 +1477,11 @@ try {
   .split-band { grid-template-columns: minmax(0, 1fr); }
   .info-panel { order: -1; }
   .info-panel-inner { max-width: none; }
+  .sw-reset {
+  margin-left: auto;
+}
+
+.sw-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bench-split { grid-template-columns: minmax(0, 1fr); }
   .playground-grid { grid-template-columns: minmax(0, 1fr); }
@@ -1151,6 +1505,14 @@ try {
   .stage-tab { flex: 1 1 auto; padding: 8px 6px; font-size: clamp(11px, 3.2vw, 13px); text-align: center; }
   .stage .term { font-size: 11px; padding: 10px; white-space: pre; word-break: normal; overflow-x: auto; scrollbar-width: none; }
   .daemon-box { font-size: 11px; padding: 9px 11px; gap: 4px 8px; }
+  .sw-body { height: 430px; }
+  .sw-tab-acc kbd, .sw-tab-key { display: none; }
+  .sw-tab { padding: 0 6px; font-size: 11px; }
+  .sw-pane { padding: 14px; font-size: 11px; }
+  .sw-pane:not(.is-focused) { display: none; }
+  .sw-panel { top: 26px; }
+  .sw-reset { margin-left: 0; grid-column: 1 / -1; }
+  .sw-fact { padding: 18px 16px; }
   .stat { padding: 20px 16px; }
   .stat-num { font-size: clamp(26px, 7.5vw, 34px); }
   .stat-title { font-size: 13px; }
@@ -1427,6 +1789,11 @@ try {
           <span class="muted keys">⌘D · ⌘Z</span>
         </li>
         <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span>Fuzzy Terminal Switcher with stable shortcuts &amp; icons</span>
+          <span class="muted keys">⌘P</span>
+        </li>
+        <li>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>
           <span>Program status badges, Dock counts &amp; notifications</span>
           <span class="muted">OSC 7501</span>
@@ -1447,6 +1814,70 @@ try {
           <span class="muted">VoiceOver</span>
         </li>
       </ul>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="switcher">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="label">Switch Terminal · ⌘P</p>
+      <h2>Every split, tab, and agent at a glance.</h2>
+      <p>Jump across local splits, tabs, windows, and SSH hosts without breaking flow. Stable <code>⌘1</code>–<code>⌘0</code> slots turn switching into muscle memory, while icons, split rails, and live status badges show who needs your attention.</p>
+    </div>
+
+    <div class="sw-stage" id="switcher-demo">
+      <div class="sw-win">
+        <div class="sw-bar">
+          <span class="sw-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+          <button class="sw-tb-btn" type="button" id="sw-tb-btn" title="Switch Terminal (⌘P)" aria-label="Toggle Switch Terminal">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="10" height="8.5" rx="1.8"/><path d="M5.5 2.5h5"/></svg>
+            <span class="sw-tb-dot" id="sw-tb-dot" aria-hidden="true"></span>
+          </button>
+          <div class="sw-tabtrack" id="sw-tabs" role="tablist" aria-label="Simulated Shoe tabs"></div>
+        </div>
+
+        <div class="sw-body">
+          <div class="sw-workspace" id="sw-workspace"></div>
+
+          <div class="sw-panel" id="sw-panel">
+            <input id="sw-in" placeholder="Switch terminal by title, folder, host, program or status" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" role="combobox" aria-label="Switch terminal" aria-expanded="true" aria-controls="sw-list" aria-autocomplete="list">
+            <ul class="sw-list" id="sw-list" role="listbox" aria-label="Open terminals"></ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="play-toolbar">
+        <button class="tool-btn" type="button" id="sw-toggle" aria-expanded="true" aria-controls="sw-panel">Switch Terminal <kbd>⌘P</kbd></button>
+        <button class="tool-btn" type="button" data-sw-query="waiting">Filter: waiting</button>
+        <button class="tool-btn" type="button" data-sw-query="claude">Filter: claude</button>
+        <button class="tool-btn" type="button" data-sw-query="error">Filter: error</button>
+        <button class="tool-btn sw-reset" type="button" id="sw-reset">Reset</button>
+      </div>
+      <p class="play-status" id="sw-note" role="status">Interactive preview: click any terminal, type <code>waiting</code> or <code>claude</code>, or use ↑↓ and Enter to jump.</p>
+    </div>
+
+    <div class="sw-facts">
+      <div class="sw-fact">
+        <div class="sw-fact-k">⌘1 – ⌘0</div>
+        <div class="sw-fact-t">Stable order</div>
+        <p class="sw-fact-d">Slot numbers never shuffle when you switch, so jumping across splits and tabs becomes muscle memory.</p>
+      </div>
+      <div class="sw-fact">
+        <div class="sw-fact-k">Icons</div>
+        <div class="sw-fact-t">Instant context</div>
+        <p class="sw-fact-d">Automatic icons recognize Claude, Codex, Antigravity, editors, Git, Docker, and build runners.</p>
+      </div>
+      <div class="sw-fact">
+        <div class="sw-fact-k">Structure</div>
+        <div class="sw-fact-t">Splits, tabs &amp; windows</div>
+        <p class="sw-fact-d">Vertical split rails, markers, and the current-pane highlight tell you before you jump where focus lands.</p>
+      </div>
+      <div class="sw-fact">
+        <div class="sw-fact-k">OSC 7501</div>
+        <div class="sw-fact-t">Live status &amp; alerts</div>
+        <p class="sw-fact-d">See waiting agents, build progress, and failed runs right in the list—and filter straight to them.</p>
+      </div>
     </div>
   </div>
 </section>
@@ -2180,6 +2611,260 @@ try {
     themeChanged = () => { renderIni(); if (!palette.hidden) filter(); };
     apply();
     filter();
+  }
+
+  // -- Interactive Switch Terminal (Cmd+P) Showcase ------------------------
+  const swDemo = $('#switcher-demo');
+  if (swDemo) {
+    const swTabsEl = $('#sw-tabs'), swWs = $('#sw-workspace');
+    const swPanel = $('#sw-panel'), swIn = $('#sw-in'), swList = $('#sw-list');
+    const swToggle = $('#sw-toggle'), swTbBtn = $('#sw-tb-btn');
+    const swTbDot = $('#sw-tb-dot'), swReset = $('#sw-reset'), swNote = $('#sw-note');
+
+    const ICON_SVGS = {
+      ed: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.2 4.5 2 8l3.2 3.5M10.8 4.5 14 8l-3.2 3.5M9.2 3.2 6.8 12.8"/></svg>',
+      term: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 5 6.8 8 3.5 11M8.5 11h4"/></svg>',
+      claude: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 2.2v11.6M2.2 8h11.6M3.9 3.9l8.2 8.2M12.1 3.9l-8.2 8.2"/></svg>',
+      agy: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.6 12.6 8 3.2l4.4 9.4M5.3 9.4h5.4"/></svg>',
+      build: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.7 3.4a3.2 3.2 0 0 0-3.9 4.2L3 10.4a1.2 1.2 0 0 0 1.7 1.7l2.8-2.8a3.2 3.2 0 0 0 4.2-3.9l-1.8 1.8-1.6-1.6 1.4-2.2z"/></svg>'
+    };
+    const SPLIT_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2"/><line x1="8" y1="3" x2="8" y2="13"/></svg>';
+    const RING_SVG = '<svg class="sw-badge-ring" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="1.8"/><circle cx="6" cy="6" r="4.5" fill="none" stroke="#e4e4e7" stroke-width="1.8" stroke-dasharray="19.2 28.3" stroke-linecap="round" transform="rotate(-90 6 6)"/></svg>';
+
+    const initialItems = () => [
+      {
+        id: 'hx', tab: 0, slot: 1, split: 'top', icon: 'ed',
+        title: 'macos/switcher.m', sub: '~/Work/shoe · hx',
+        search: 'macos/switcher.m shoe hx editor split',
+        status: null, stateText: ''
+      },
+      {
+        id: 'shell', tab: 0, slot: 2, split: 'bottom', icon: 'term',
+        title: '~/Work/shoe', sub: '~/Work/shoe · bash',
+        search: 'shoe bash terminal split',
+        status: null, stateText: ''
+      },
+      {
+        id: 'claude', tab: 1, slot: 3, split: null, icon: 'claude',
+        title: 'claude · api-server', sub: 'Approve migration 014_sessions.sql · ~/Work/api',
+        search: 'claude api-server waiting blocked approve migration agent',
+        status: 'wait', stateText: 'waiting'
+      },
+      {
+        id: 'agy', tab: 2, slot: 4, split: null, icon: 'agy',
+        title: 'agy · release-docs', sub: 'Updating docs and screenshots · ~/Work/shoe',
+        search: 'agy antigravity release-docs working progress 68% agent',
+        status: 'work', stateText: '68%'
+      },
+      {
+        id: 'make', tab: 3, slot: 5, split: null, icon: 'build',
+        title: 'make sanitize', sub: '1 test failed · ~/Work/shoe',
+        search: 'make sanitize error failed test build',
+        status: 'err', stateText: 'error'
+      }
+    ];
+
+    const TABS = [
+      { idx: 0, title: '~/Work/shoe', key: '⌘1', itemId: 'shell' },
+      { idx: 1, title: 'claude · api-server', key: '⌘2', itemId: 'claude' },
+      { idx: 2, title: 'agy · release-docs', key: '⌘3', itemId: 'agy' },
+      { idx: 3, title: 'make sanitize', key: '⌘4', itemId: 'make' }
+    ];
+
+    let items = initialItems();
+    let currentId = 'shell';
+    let shown = [];
+    let selected = 1;
+
+    function itemById(id) { return items.find((x) => x.id === id) || items[0]; }
+
+    function renderWorkspace() {
+      const cur = itemById(currentId);
+      const tabIdx = cur.tab;
+      if (tabIdx === 0) {
+        swWs.innerHTML =
+          `<pre class="sw-pane${currentId === 'hx' ? ' is-focused' : ''}">` +
+          `<span class="dim">525</span>  <span class="kw">size_t</span> pos = <span class="kw">sizeof</span>(<span class="kw">int</span>);\n` +
+          `<span class="dim">526</span>  <span class="kw">const char</span> *exec_path = <span class="fn">NULL</span>;\n` +
+          `<span class="dim">527</span>  <span class="kw">if</span> (<span class="fn">match_tool_icon</span>(arg0, out_icon, &amp;clean)) {\n` +
+          `<span class="dim">528</span>      *out_matched = <span class="str">YES</span>;\n` +
+          `<span class="dim">529</span>      <span class="kw">if</span> (clean.length &gt; 0)\n` +
+          `<span class="dim">530</span>          *out_program = clean;\n` +
+          `<span class="dim">531</span>      <span class="fn">free</span>(buf);\n` +
+          `<span class="dim">532</span>      <span class="kw">return</span>;\n` +
+          `<span class="dim">533</span>  }\n\n` +
+          `<span class="dim">535</span>  <span class="dim">/* Keep Cmd+1..Cmd+0 order stable across switches */</span>\n` +
+          `<span class="dim">536</span>  <span class="kw">const</span> NSUInteger cur = <span class="fn">index_of_current</span>(entries);\n` +
+          `<span class="dim">537</span>  [picker <span class="fn">selectRow</span>:cur];\n` +
+          `<span class="dim">\nNOR  macos/switcher.m                    1 sel  537:1</span></pre>` +
+          `<pre class="sw-pane${currentId === 'shell' ? ' is-focused' : ''}">` +
+          `<span class="kw">shoe</span> <span class="dim">&gt;</span> git status -sb\n` +
+          `<span class="ok">##</span> <span class="b">main</span>...origin/main\n` +
+          `<span class="dim">working tree clean</span>\n\n` +
+          `<span class="kw">shoe</span> <span class="dim">&gt;</span> make test\n` +
+          `<span class="ok">1/3</span> foot:config          <span class="ok">OK</span>   <span class="dim">0.05s</span>\n` +
+          `<span class="ok">2/3</span> foot:sessions        <span class="ok">OK</span>   <span class="dim">2.62s</span>\n` +
+          `<span class="ok">3/3</span> foot:shoed           <span class="ok">OK</span>  <span class="dim">32.08s</span>\n\n` +
+          `<span class="ok">Ok: 3  Fail: 0</span>\n\n` +
+          `<span class="kw">shoe</span> <span class="dim">&gt;</span> <span class="cur"></span></pre>`;
+      } else if (tabIdx === 1) {
+        swWs.innerHTML =
+          `<pre class="sw-pane is-focused">` +
+          `<span class="b">claude</span> <span class="dim">~/Work/api-server</span>\n\n` +
+          `  Prepared migration <span class="cy">014_sessions.sql</span> (adds remote_host index).\n` +
+          `  Dry run passed in <span class="ok">42 ms</span> with zero table locks.\n\n` +
+          `  <span class="warn">● Waiting for approval to apply to production [y/N]</span> <span class="cur"></span></pre>`;
+      } else if (tabIdx === 2) {
+        swWs.innerHTML =
+          `<pre class="sw-pane is-focused">` +
+          `<span class="b">agy</span> <span class="dim">~/Work/shoe</span>\n\n` +
+          `  <span class="ok">✓</span> Regenerated 2× Retina screenshots and demo.mp4\n` +
+          `  <span class="ok">✓</span> Verified 13 docs pages and changelog Atom feed\n` +
+          `  <span class="fn">◐</span> Checking internal links and asset hashes (68%)…</pre>`;
+      } else {
+        swWs.innerHTML =
+          `<pre class="sw-pane is-focused">` +
+          `<span class="kw">shoe</span> <span class="dim">&gt;</span> make sanitize\n\n` +
+          `  <span class="ok">✓</span> test_snapshot_roundtrip\n` +
+          `  <span class="ok">✓</span> test_bridge_reconnect\n` +
+          `  <span class="err">✕ FAIL</span> test_upload_timeout <span class="dim">(exit 1)</span>\n` +
+          `    <span class="dim">macos/footd-upload.c:184: expected ETIMEDOUT, got 0</span>\n\n` +
+          `<span class="kw">shoe</span> <span class="dim">&gt;</span> <span class="cur"></span></pre>`;
+      }
+    }
+
+    function renderTabs() {
+      const curTab = itemById(currentId).tab;
+      const hasUnseenAlert = items.some((x) => x.status === 'wait' || x.status === 'err');
+      swTbDot.hidden = !hasUnseenAlert;
+      swTabsEl.replaceChildren(...TABS.map((t) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'sw-tab' + (t.idx === curTab ? ' is-active' : '');
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', t.idx === curTab ? 'true' : 'false');
+        const item = itemById(t.itemId);
+        let badge = '';
+        if (item.status === 'wait') badge = '<span class="sw-badge-dot" aria-hidden="true"></span>';
+        else if (item.status === 'work') badge = RING_SVG;
+        else if (item.status === 'err') badge = '<span class="sw-badge-err" aria-hidden="true">✕</span>';
+        btn.innerHTML =
+          `<span class="sw-tab-title">${t.title}</span>` +
+          `<span class="sw-tab-acc">${badge}<span class="sw-tab-key">${t.key}</span></span>`;
+        btn.addEventListener('click', () => jumpTo(t.itemId, false));
+        return btn;
+      }));
+    }
+
+    function selectSwRow(idx) {
+      if (!shown.length) {
+        selected = 0;
+        swIn.removeAttribute('aria-activedescendant');
+        return;
+      }
+      selected = (idx + shown.length) % shown.length;
+      [...swList.children].forEach((li, i) => li.setAttribute('aria-selected', i === selected ? 'true' : 'false'));
+      swIn.setAttribute('aria-activedescendant', 'sw-row-' + selected);
+    }
+
+    function renderList() {
+      const q = swIn.value.trim().toLowerCase();
+      const words = q ? q.split(/\s+/) : [];
+      shown = items.filter((it) => {
+        if (!words.length) return true;
+        const hay = `${it.title} ${it.sub} ${it.search} ${it.stateText} ${it.id === currentId ? 'current' : ''}`.toLowerCase();
+        return words.every((w) => hay.includes(w));
+      });
+      const showSplitRails = !q && shown.length === items.length;
+      swList.replaceChildren(...shown.map((it, i) => {
+        const li = document.createElement('li');
+        li.id = 'sw-row-' + i;
+        li.className = 'sw-row';
+        li.setAttribute('role', 'option');
+        const isCur = it.id === currentId;
+        const rail = showSplitRails && it.split
+          ? `<span class="sw-rail sw-rail-${it.split}" aria-hidden="true"></span>` : '';
+        let badge = '';
+        if (it.status === 'wait') badge = '<span class="sw-icon-badge wait" aria-hidden="true"></span>';
+        else if (it.status === 'err') badge = '<span class="sw-icon-badge err" aria-hidden="true">×</span>';
+        else if (it.status === 'work') badge = `<span class="sw-icon-badge work" aria-hidden="true">${RING_SVG}</span>`;
+        let stateHtml = '';
+        if (isCur) stateHtml = '<span class="sw-state sw-state-cur">current</span>';
+        else if (it.status === 'wait') stateHtml = `<span class="sw-state sw-state-wait">${it.stateText}</span>`;
+        else if (it.status === 'work') stateHtml = `<span class="sw-state sw-state-work">${it.stateText}</span>`;
+        else if (it.status === 'err') stateHtml = `<span class="sw-state sw-state-err">${it.stateText}</span>`;
+        const splitGlyph = it.split && !isCur ? SPLIT_SVG : '';
+        li.innerHTML =
+          `${rail}<span class="sw-icon sw-icon-${it.icon}">${ICON_SVGS[it.icon]}${badge}</span>` +
+          `<span class="sw-text"><span class="sw-title">${it.title}</span><span class="sw-sub">${it.sub}</span></span>` +
+          `<span class="sw-meta"><span class="sw-keys">${splitGlyph}<span>⌘${it.slot}</span></span>${stateHtml}</span>`;
+        li.addEventListener('click', () => jumpTo(it.id, true));
+        return li;
+      }));
+      swIn.setAttribute('aria-expanded', shown.length > 0 ? 'true' : 'false');
+      const curIdx = !q ? shown.findIndex((x) => x.id === currentId) : 0;
+      selectSwRow(curIdx >= 0 ? curIdx : 0);
+    }
+
+    function setSwOpen(open, presetQuery, shouldFocus) {
+      swPanel.hidden = !open;
+      swToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) {
+        if (typeof presetQuery === 'string') swIn.value = presetQuery;
+        renderList();
+        if (shouldFocus) swIn.focus({ preventScroll: true });
+      }
+    }
+
+    function jumpTo(id, viaSwitcher) {
+      currentId = id;
+      const it = itemById(id);
+      if (it.status === 'wait' || it.status === 'err') {
+        it.status = null;
+        it.stateText = '';
+      }
+      setSwOpen(false, '', false);
+      renderTabs();
+      renderWorkspace();
+      swNote.textContent = viaSwitcher
+        ? `Jumped to ${it.title} (⌘${it.slot}). Reopen ⌘P — every shortcut slot stays in the same order.`
+        : `Switched to ${it.title}. Press Switch Terminal ⌘P to see it highlighted as current.`;
+    }
+
+    swIn.addEventListener('input', renderList);
+    swIn.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); selectSwRow(selected + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); selectSwRow(selected - 1); }
+      else if (e.key === 'Enter' && shown.length) { e.preventDefault(); jumpTo(shown[selected].id, true); }
+      else if (e.key === 'Escape') { e.preventDefault(); setSwOpen(false, '', false); }
+    });
+    swToggle.addEventListener('click', () => setSwOpen(swPanel.hidden, '', true));
+    swTbBtn.addEventListener('click', () => setSwOpen(swPanel.hidden, '', true));
+    document.querySelectorAll('[data-sw-query]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const q = btn.dataset.swQuery;
+        if ((q === 'waiting' && !items.some((x) => x.status === 'wait')) ||
+            (q === 'error' && !items.some((x) => x.status === 'err'))) {
+          items = initialItems();
+          renderTabs();
+        }
+        setSwOpen(true, q, true);
+        swNote.textContent = `Filtered Switch Terminal by "${q}". Press Enter or click to jump.`;
+      });
+    });
+    swReset.addEventListener('click', () => {
+      items = initialItems();
+      currentId = 'shell';
+      renderTabs();
+      renderWorkspace();
+      setSwOpen(true, '', false);
+      swNote.textContent = 'Interactive preview: click any terminal, type waiting or claude, or use ↑↓ and Enter to jump.';
+    });
+
+    renderTabs();
+    renderWorkspace();
+    renderList();
   }
 })();
 </script>

@@ -372,7 +372,7 @@ output_changed(struct wl_window *win)
 {
     struct terminal *term = win->term;
 
-    win->scale = nswindow_of(win).backingScaleFactor;
+    win->scale = app_backing_scale(nswindow_of(win).backingScaleFactor);
     window_update_outputs(win);
 
     const float old_scale = term->scale;
@@ -689,7 +689,7 @@ wayl_win_init(struct terminal *term, const char *token)
 
     if (split_parent != NULL) {
         NSWindow *nswindow = nswindow_of(split_parent);
-        win->scale = nswindow.backingScaleFactor;
+        win->scale = app_backing_scale(nswindow.backingScaleFactor);
 
         view = [[FootView alloc] initWithFrame:NSZeroRect window:win];
         win->nswindow = (void *)CFBridgingRetain(nswindow);
@@ -708,7 +708,7 @@ wayl_win_init(struct terminal *term, const char *token)
 
         nswindow.releasedWhenClosed = NO;
         nswindow.title = @"Shoe";
-        win->scale = nswindow.backingScaleFactor;
+        win->scale = app_backing_scale(nswindow.backingScaleFactor);
 
         view = [[FootView alloc] initWithFrame:rect window:win];
         win->view = (__bridge void *)view;

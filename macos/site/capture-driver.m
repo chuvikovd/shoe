@@ -145,6 +145,52 @@ rounded_rect_path(CGRect r, CGFloat radius)
  * When `padded` is NO, writes the exact rounded window bitmap with alpha
  * (for compositing onto the 1080p studio video canvas).
  */
+static NSBitmapImageRep *
+make_retina_rep(NSSize size, CGFloat scale)
+{
+    const NSInteger pxW = (NSInteger)llround(size.width * scale);
+    const NSInteger pxH = (NSInteger)llround(size.height * scale);
+    if (pxW <= 0 || pxH <= 0)
+        return nil;
+
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
+        initWithBitmapDataPlanes:NULL
+                      pixelsWide:pxW
+                      pixelsHigh:pxH
+                   bitsPerSample:8
+                 samplesPerPixel:4
+                        hasAlpha:YES
+                        isPlanar:NO
+                  colorSpaceName:NSCalibratedRGBColorSpace
+                    bitmapFormat:0
+                     bytesPerRow:pxW * 4
+                    bitsPerPixel:32];
+    rep.size = size;
+    return rep;
+}
+
+static NSView *
+find_view_by_class(NSView *view, NSString *name)
+{
+    if ([NSStringFromClass([view class]) isEqualToString:name])
+        return view;
+    for (NSView *sub in view.subviews) {
+        NSView *found = find_view_by_class(sub, name);
+        if (found != nil)
+            return found;
+    }
+    return nil;
+}
+
+static void
+collect_views_by_class(NSView *view, NSString *name, NSMutableArray<NSView *> *out)
+{
+    if ([NSStringFromClass([view class]) isEqualToString:name])
+        [out addObject:view];
+    for (NSView *sub in view.subviews)
+        collect_views_by_class(sub, name, out);
+}
+
 static void
 capture_window(NSWindow *win, NSString *outPath, BOOL padded)
 {
@@ -152,18 +198,32 @@ capture_window(NSWindow *win, NSString *outPath, BOOL padded)
     [tf layoutSubtreeIfNeeded];
     [tf displayIfNeeded];
 
-    NSBitmapImageRep *winRep = [tf bitmapImageRepForCachingDisplayInRect:tf.bounds];
+    const CGFloat scale = 2.0;
+
+    /*
+     * When titlebar tabs are visible, capture the tab track separately so we can
+     * draw crisp macOS pill chrome cleanly underneath without macOS 26's offscreen
+     * NSGlassEffectView rectangular border artifacts.
+     */
+    NSView *tabTrack = find_view_by_class(tf, @"NSTabBarTrackView");
+    BOOL hadTabTrack = (tabTrack != nil && !tabTrack.hidden && !NSIsEmptyRect(tabTrack.bounds));
+    if (hadTabTrack)
+        tabTrack.hidden = YES;
+
+    NSBitmapImageRep *winRep = make_retina_rep(tf.bounds.size, scale);
     if (winRep == nil) {
-        fprintf(stderr, "capture-driver: bitmapImageRepForCachingDisplayInRect failed\n");
+        if (hadTabTrack)
+            tabTrack.hidden = NO;
+        fprintf(stderr, "capture-driver: make_retina_rep failed\n");
         return;
     }
     [tf cacheDisplayInRect:tf.bounds toBitmapImageRep:winRep];
 
+    if (hadTabTrack)
+        tabTrack.hidden = NO;
+
     const CGFloat winW = tf.bounds.size.width;
     const CGFloat winH = tf.bounds.size.height;
-    const CGFloat scale = winRep.pixelsWide > 0 && winW > 0
-        ? (CGFloat)winRep.pixelsWide / winW
-        : 2.0;
 
     const CGFloat pad = padded ? 40.0 : 0.0;
     const CGFloat canvasW = winW + pad * 2.0;
@@ -200,6 +260,133 @@ capture_window(NSWindow *win, NSString *outPath, BOOL padded)
         CGContextClip(ctx);
     }
     CGContextDrawImage(ctx, winRect, winRep.CGImage);
+
+    /*
+     * Composite clean 2x titlebar tab bar (pill track, active tab pill, dividers,
+     * tab titles, and FootTabLabel status/shortcut accessories) directly, avoiding
+     * macOS 26's offscreen NSGlassEffectView rectangular border & inversion artifacts.
+     */
+    if (hadTabTrack) {
+        NSRect tr = [tabTrack convertRect:tabTrack.bounds toView:tf];
+        CGFloat trY = tf.isFlipped ? (winH - NSMaxY(tr)) : NSMinY(tr);
+        const CGRect trackRect = CGRectMake(pad + tr.origin.x, pad + trY, tr.size.width, tr.size.height);
+        const CGFloat trackR = trackRect.size.height * 0.5;
+
+        /* Track pill backdrop + subtle hairline rim */
+        CGPathRef trackPath = rounded_rect_path(trackRect, trackR);
+        CGContextSaveGState(ctx);
+        CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.055);
+        CGContextAddPath(ctx, trackPath);
+        CGContextFillPath(ctx);
+        CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.09);
+        CGContextSetLineWidth(ctx, 0.5);
+        CGPathRef trackRim = rounded_rect_path(CGRectInset(trackRect, 0.25, 0.25), trackR - 0.25);
+        CGContextAddPath(ctx, trackRim);
+        CGContextStrokePath(ctx);
+        CGPathRelease(trackRim);
+        CGPathRelease(trackPath);
+        CGContextRestoreGState(ctx);
+
+        NSMutableArray<NSView *> *tabButtons = [NSMutableArray array];
+        collect_views_by_class(tabTrack, @"NSTabButton", tabButtons);
+        [tabButtons sortUsingComparator:^NSComparisonResult(NSView *a, NSView *b) {
+            CGFloat ax = [a convertRect:a.bounds toView:tabTrack].origin.x;
+            CGFloat bx = [b convertRect:b.bounds toView:tabTrack].origin.x;
+            return ax < bx ? NSOrderedAscending : ax > bx ? NSOrderedDescending : NSOrderedSame;
+        }];
+
+        NSArray<NSWindow *> *tabs = win.tabbedWindows ?: @[win];
+        NSUInteger selIdx = [tabs indexOfObjectIdenticalTo:win];
+        if (selIdx == NSNotFound)
+            selIdx = 0;
+
+        const NSUInteger count = MIN(tabButtons.count, tabs.count);
+        for (NSUInteger i = 0; i < count; i++) {
+            NSView *btn = tabButtons[i];
+            NSWindow *tabWin = tabs[i];
+            NSRect br = [btn convertRect:btn.bounds toView:tf];
+            CGFloat brY = tf.isFlipped ? (winH - NSMaxY(br)) : NSMinY(br);
+            CGRect bRect = CGRectMake(pad + br.origin.x, pad + brY, br.size.width, br.size.height);
+
+            if (i == selIdx) {
+                CGFloat r = bRect.size.height * 0.5;
+                CGPathRef pillPath = rounded_rect_path(bRect, r);
+                CGContextSaveGState(ctx);
+                CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.13);
+                CGContextAddPath(ctx, pillPath);
+                CGContextFillPath(ctx);
+                CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.14);
+                CGContextSetLineWidth(ctx, 0.5);
+                CGPathRef pillRim = rounded_rect_path(CGRectInset(bRect, 0.25, 0.25), r - 0.25);
+                CGContextAddPath(ctx, pillRim);
+                CGContextStrokePath(ctx);
+                CGPathRelease(pillRim);
+                CGPathRelease(pillPath);
+                CGContextRestoreGState(ctx);
+            }
+
+            if (i + 1 < count && i != selIdx && (i + 1) != selIdx) {
+                CGFloat sepX = floor((CGRectGetMaxX(bRect) + 0.5) * scale) / scale;
+                CGFloat sepH = 12.0;
+                CGFloat sepY = CGRectGetMidY(bRect) - sepH * 0.5;
+                CGContextSaveGState(ctx);
+                CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.14);
+                CGContextFillRect(ctx, CGRectMake(sepX, sepY, 1.0 / scale, sepH));
+                CGContextRestoreGState(ctx);
+            }
+
+            /* Draw FootTabLabel status + shortcut accessory cleanly on the right */
+            CGFloat rightInset = 10.0;
+            NSView *acc = tabWin.tab.accessoryView;
+            if (acc != nil && !acc.hidden && !NSIsEmptyRect(acc.bounds)) {
+                [acc layoutSubtreeIfNeeded];
+                NSSize accSz = acc.bounds.size;
+                NSBitmapImageRep *accRep = make_retina_rep(accSz, scale);
+                if (accRep != nil) {
+                    [acc cacheDisplayInRect:acc.bounds toBitmapImageRep:accRep];
+                    CGFloat accX = CGRectGetMaxX(bRect) - accSz.width - 10.0;
+                    CGFloat accY = round((CGRectGetMidY(bRect) - accSz.height * 0.5) * scale) / scale;
+                    CGContextDrawImage(ctx, CGRectMake(accX, accY, accSz.width, accSz.height), accRep.CGImage);
+                    rightInset = accSz.width + 16.0;
+                }
+            }
+
+            /* Draw crisp 2x tab title centered in the pill */
+            NSString *title = tabWin.title.length > 0 ? tabWin.title : @"Shoe";
+            NSFont *font = [NSFont systemFontOfSize:12.0
+                                             weight:(i == selIdx) ? NSFontWeightSemibold : NSFontWeightMedium];
+            NSColor *color = (i == selIdx)
+                ? [NSColor colorWithWhite:1.0 alpha:0.95]
+                : [NSColor colorWithWhite:1.0 alpha:0.58];
+            NSMutableParagraphStyle *para = [[NSMutableParagraphStyle alloc] init];
+            para.alignment = NSTextAlignmentCenter;
+            para.lineBreakMode = NSLineBreakByTruncatingTail;
+            NSDictionary *attrs = @{
+                NSFontAttributeName: font,
+                NSForegroundColorAttributeName: color,
+                NSParagraphStyleAttributeName: para,
+            };
+            CGFloat textH = ceil(font.ascender - font.descender);
+            CGFloat padSide = MAX(14.0, rightInset);
+            CGFloat maxW = bRect.size.width - padSide * 2.0;
+            if (maxW < 24.0) {
+                padSide = 10.0;
+                maxW = MAX(10.0, bRect.size.width - padSide - rightInset);
+            }
+            NSRect textRect = NSMakeRect(
+                bRect.origin.x + padSide,
+                round((CGRectGetMidY(bRect) - textH * 0.5) * scale) / scale,
+                maxW,
+                textH + 2.0);
+            NSGraphicsContext *nsCtx = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO];
+            [NSGraphicsContext saveGraphicsState];
+            [NSGraphicsContext setCurrentContext:nsCtx];
+            [title drawWithRect:textRect
+                        options:(NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine)
+                     attributes:attrs];
+            [NSGraphicsContext restoreGraphicsState];
+        }
+    }
 
     if (padded) {
         /* Subtle macOS window hairline rim */
@@ -274,7 +461,7 @@ capture_window(NSWindow *win, NSString *outPath, BOOL padded)
         for (NSView *sub in content.subviews) {
             if (sub.hidden || NSIsEmptyRect(sub.bounds))
                 continue;
-            NSBitmapImageRep *subRep = [sub bitmapImageRepForCachingDisplayInRect:sub.bounds];
+            NSBitmapImageRep *subRep = make_retina_rep(sub.bounds.size, scale);
             if (subRep == nil)
                 continue;
             [sub cacheDisplayInRect:sub.bounds toBitmapImageRep:subRep];

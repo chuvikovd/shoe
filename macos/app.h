@@ -15,6 +15,7 @@ struct wayland *app_wayland(void);
 struct seat *app_seat(void);
 uint32_t app_next_serial(void);
 enum option_as_alt app_option_as_alt(void);
+CGFloat app_backing_scale(CGFloat native);
 
 /* Runs foot's FDM hooks (e.g. rendering), after handling AppKit events */
 void app_run_hooks(void);

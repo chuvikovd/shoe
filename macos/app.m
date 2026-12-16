@@ -796,11 +796,24 @@ wayl_prepare_environment(void)
  * Monitors
  */
 
+CGFloat
+app_backing_scale(CGFloat native)
+{
+    static CGFloat forced = -1;
+    if (forced < 0) {
+        const char *env = getenv("SHOE_FORCE_SCALE");
+        forced = (env != NULL && env[0] != '\0') ? strtod(env, NULL) : 0;
+        if (forced < 1.0 || forced > 4.0)
+            forced = 0;
+    }
+    return forced > 0 ? forced : (native > 0 ? native : 1.0);
+}
+
 static void
 monitor_update(struct monitor *mon, NSScreen *screen)
 {
     const NSRect frame = screen.frame;
-    const CGFloat scale = screen.backingScaleFactor;
+    const CGFloat scale = app_backing_scale(screen.backingScaleFactor);
     const CGSize mm = CGDisplayScreenSize(mon->display_id);
 
     mon->x = frame.origin.x;

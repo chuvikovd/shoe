@@ -148,6 +148,7 @@ class ShoeSession:
             os.environ,
             SHOE_QUIET_CRASH="1",
             SHOE_UNDO_CLOSE="0",
+            SHOE_FORCE_SCALE="2",
             SHOE_CONTROL_SOCKET=str(self.ctrl_sock),
             TERM="xterm-256color",
             PS1="\\[\\033[35m\\]shoe\\[\\033[0m\\] \\[\\033[2m\\]>\\[\\033[0m\\] ",
@@ -224,7 +225,8 @@ class ShoeSession:
             if self.shoe_proc and self.shoe_proc.poll() is not None:
                 if text == "quit":
                     return
-                raise RuntimeError(f"shoe exited during command: {text}")
+                err = self.shoe_proc.stderr.read() if self.shoe_proc.stderr else ""
+                raise RuntimeError(f"shoe exited ({self.shoe_proc.returncode}) during command: {text}\n{err}")
             if time.time() > deadline:
                 raise RuntimeError(f"timed out waiting for driver command: {text}")
             time.sleep(0.02)
@@ -479,14 +481,15 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         return str(p)
 
     # Helper script for the live background job that survives Cmd+Q!
+    stop_flag = work / "stop-watch"
     job_script = work / "watch-job.sh"
     job_script.write_text(
         "#!/bin/sh\n"
-        "printf '\\033]2;~/Work/shoe\\007\\033[H\\033[2J'\n"
-        "printf '\\033[1m  watching build\\033[0m\\n\\n'\n"
+        "printf '\\033]2;make · watch\\007\\033[H\\033[2J\\033[?25l\\n'\n"
+        "printf '  \\033[1mwatching build\\033[0m\\n\\n'\n"
         "n=1\n"
-        "while [ $n -le 60 ]; do\n"
-        "  printf '  \\033[32m✓\\033[0m job #%02d   \\033[2m%s\\033[0m\\n' \"$n\" \"$(date +%H:%M:%S)\"\n"
+        f"while [ $n -le 60 ] && [ ! -f {shlex.quote(str(stop_flag))} ]; do\n"
+        "  printf '  \\033[32m✓\\033[0m build #%02d   \\033[2m%s\\033[0m\\n' \"$n\" \"$(date +%H:%M:%S)\"\n"
         "  n=$((n + 1))\n"
         "  sleep 0.45\n"
         "done\n"
@@ -506,11 +509,13 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         print("  scene 1/4: native splits")
         sess.launch()
         p0 = sess.ls()[0]["id"]
-        if has_cmd("hx"):
-            sess.send_text("printf '\\033]2;macos/splits.c\\007'; exec hx macos/splits.c +145\r", p0)
-        else:
-            sess.send_text("printf '\\033]2;macos/splits.c\\007\\033[H\\033[2J'; nl -ba macos/splits.c | sed -n '138,176p'\r", p0)
-        time.sleep(0.6)
+        sess.send_text(
+            "printf '\\033]2;~/Work/shoe\\007\\033[H\\033[2J\\n'; "
+            "sh macos/banner.sh '\\033[1mShoe\\033[0m' 'Persistent terminal for Mac'; "
+            "echo\r",
+            p0,
+        )
+        time.sleep(0.55)
         sess.cmd("activate")
         time.sleep(0.25)
 
@@ -521,17 +526,19 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
             "capAlpha0": 0.0, "capAlpha1": 1.0,
         })
 
-        # Split right -> recent git log
+        # Split right -> calm minimal dev server
         sess.cmd("action splitRight:")
         panes = sess.wait_panes(2)
         p1 = [p["id"] for p in panes if p["id"] != p0][0]
         sess.send_text(
-            "printf '\\033]2;Shoe\\007\\033[H\\033[2J'; "
-            "printf '\\033[35mshoe\\033[0m \\033[2m>\\033[0m git log --oneline -n 8\\n'; "
-            "git log --color=always --format='%C(yellow)%h%Creset %s' -n 8\r",
+            "PS1=''; printf '\\033]2;vite · web\\007\\033[H\\033[2J\\033[?25l\\n"
+            "  \\033[35mshoe\\033[0m \\033[2m>\\033[0m npm run dev\\n\\n"
+            "  \\033[32mVITE\\033[0m \\033[2mv6.2.0\\033[0m  ready in \\033[1m142 ms\\033[0m\\n\\n"
+            "  \\033[32m➜\\033[0m  \\033[1mLocal:\\033[0m   \\033[36mhttp://localhost:3000/\\033[0m\\n"
+            "  \\033[2m➜  Network: use --host to expose\\033[0m\\n'\r",
             p1,
         )
-        time.sleep(0.55)
+        time.sleep(0.5)
         sess.cmd("activate")
         time.sleep(0.1)
         img_s1_b = next_frame(sess)
@@ -544,17 +551,18 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
             "caption": "Native splits that glide into place.", "keys": ["⌘", "D"],
         })
 
-        # Split down -> Shoe banner
+        # Split down -> clean git status
         sess.cmd("action splitDown:")
         panes = sess.wait_panes(3)
         p2 = [p["id"] for p in panes if p["id"] not in (p0, p1)][0]
         sess.send_text(
-            "printf '\\033]2;Shoe\\007\\033[H\\033[2J'; "
-            "printf '\\033[35mshoe\\033[0m \\033[2m>\\033[0m sh macos/banner.sh Shoe\\n'; "
-            "sh macos/banner.sh Shoe\r",
+            "PS1=''; printf '\\033]2;git · main\\007\\033[H\\033[2J\\033[?25l\\n"
+            "  \\033[35mshoe\\033[0m \\033[2m>\\033[0m git status -sb\\n\\n"
+            "  \\033[32m##\\033[0m \\033[1mmain\\033[0m...origin/main\\n"
+            "  \\033[2mworking tree clean\\033[0m\\n'\r",
             p2,
         )
-        time.sleep(0.55)
+        time.sleep(0.5)
         sess.cmd("activate")
         time.sleep(0.1)
         img_s1_c = next_frame(sess)
@@ -572,7 +580,9 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         print("  scene 2/4: persistent sessions across Cmd+Q")
         sess.at("focus", f"--id={p1}")
         sess.send_text(f"{shlex.quote(str(job_script))}\r", p1)
-        time.sleep(0.75)
+        time.sleep(0.65)
+        sess.cmd("activate")
+        time.sleep(0.1)
 
         for i in range(4):
             img_tick = next_frame(sess)
@@ -620,6 +630,10 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
                 "caption": "Reopen Shoe. Your job never stopped.", "keys": [],
             })
 
+        # Let the build watcher stop cleanly before Scene 3 so it doesn't show `sleep` in Cmd+P
+        stop_flag.write_text("1")
+        time.sleep(0.5)
+
         # ---- Scene 3: Status badge & Switch Terminal (Cmd+P) ----
         print("  scene 3/4: status indicator & Switch Terminal (Cmd+P)")
         existing = {p["id"] for p in sess.ls()}
@@ -660,8 +674,9 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
         )
         time.sleep(0.25)
 
-        # Back to Tab 1 and report statuses on unfocused tabs
+        # Back to Tab 1 (focus left Shoe pane so Tab 1 title stays ~/Work/shoe)
         sess.cmd("selectTab 0")
+        sess.at("focus", f"--id={p0}")
         sess.cmd("activate")
         time.sleep(0.25)
         sess.at("status", f"--id={t_deploy}", "blocked", "Approve production deploy")
@@ -823,7 +838,7 @@ def capture_demo(shoe: Path, driver: Path, composer: Path, tmp: Path):
             "-s", size_arg, "-r", "60",
             "-i", "pipe:0",
             "-an",
-            "-c:v", "libx264", "-preset", "slow", "-crf", "22",
+            "-c:v", "libx264", "-preset", "slow", "-crf", "18",
             "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
             str(tmp_mp4),

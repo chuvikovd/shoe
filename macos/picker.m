@@ -143,8 +143,9 @@ edit_key(NSEvent *event)
     [super drawRect:dirtyRect];
 
     if (self.separator) {
-        const CGFloat scale = self.window.backingScaleFactor > 0
+        const CGFloat native = self.window.backingScaleFactor > 0
             ? self.window.backingScaleFactor : 2.0;
+        const CGFloat scale = app_backing_scale(native);
         const CGFloat px = 1.0 / scale;
         const CGFloat y = floor(NSMidY(self.bounds) * scale) / scale;
         const CGFloat inset = 17.0;

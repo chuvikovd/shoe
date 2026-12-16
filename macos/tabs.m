@@ -202,7 +202,9 @@ find_superview(NSView *view, NSString *name)
                                               options:NSAlignAllEdgesNearest];
             _dot.frame = r;
             _dot.cornerRadius = NSHeight(r) / 2.0;
-            _dot.contentsScale = self.window.backingScaleFactor > 0 ? self.window.backingScaleFactor : 2.0;
+            const CGFloat native = self.window.backingScaleFactor > 0
+                ? self.window.backingScaleFactor : 2.0;
+            _dot.contentsScale = app_backing_scale(native);
             _dot.backgroundColor = self.dotColor.CGColor;
             _dot.borderColor = (self.cutoutColor != nil
                                 ? self.cutoutColor : NSColor.windowBackgroundColor).CGColor;
