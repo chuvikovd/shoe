@@ -633,6 +633,12 @@ try {
 .section + .section {
   border-top: 1px solid var(--line);
 }
+.section-alt {
+  background: var(--surface);
+}
+.section-alt:last-of-type {
+  border-bottom: 1px solid var(--line);
+}
 .section-head {
   max-width: 640px;
 }
@@ -1100,9 +1106,6 @@ try {
 .num-table td.best { color: var(--ink); font-weight: 600; }
 
 /* ---------- PLAYGROUND: PALETTE, THEMES & CLI ---------- */
-.playground-band {
-  background: var(--surface-2);
-}
 .playground-grid {
   display: grid;
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
@@ -1376,7 +1379,7 @@ try {
   border: 1px solid var(--line-strong);
   border-bottom-width: 2px;
   border-radius: 6px;
-  background: var(--surface-2);
+  background: var(--page-bg);
   font-family: var(--sans);
   font-size: 12px;
   font-weight: 500;
@@ -1411,7 +1414,6 @@ try {
   max-width: 1200px;
   margin: 0 auto;
   padding: clamp(64px, 8vw, 108px) clamp(20px, 4.5vw, 48px);
-  border-top: 1px solid var(--line);
 }
 .footer-brand {
   display: flex;
@@ -1882,7 +1884,7 @@ try {
   </div>
 </section>
 
-<section class="section" id="performance">
+<section class="section section-alt" id="performance">
   <div class="wrap">
     <div class="section-head">
       <p class="label">Performance</p>
@@ -1943,7 +1945,7 @@ try {
   </div>
 </section>
 
-<section class="section playground-band" id="playground">
+<section class="section" id="playground">
   <div class="wrap">
     <div class="section-head">
       <p class="label">Control &amp; Customization</p>
@@ -1995,7 +1997,7 @@ try {
   </div>
 </section>
 
-<section class="section" id="specs" aria-labelledby="specs-heading">
+<section class="section section-alt" id="specs" aria-labelledby="specs-heading">
   <div class="wrap">
     <h2 class="sr-only" id="specs-heading">Architecture and keyboard shortcuts</h2>
     <div class="specs-grid">
