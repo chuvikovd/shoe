@@ -1495,6 +1495,31 @@ class Tests:
 
         try:
             t.wait('the window', lambda got: len(got) == 1)
+
+            # In full screen without tabs, the toolbar hides and the centered title label
+            # must stay clear of the Switch Terminal button (no native left-title overlap)
+            fs_path = os.path.join(t.tmp, 'titlebar_fullscreen')
+            act('titlebarFullScreen')
+            wait_for(fs_path)
+            with open(fs_path) as f:
+                fs_info = json.load(f)
+            if not fs_info.get('skipped'):
+                fs = fs_info.get('fullscreen', {})
+                if (fs.get('toolbarVisible') is not False or
+                        fs.get('titleHidden') is not True or
+                        fs.get('hasButton') is not True or
+                        fs.get('labelVisible') is not True or
+                        fs.get('overlaps') is not False or
+                        fs.get('longOverlaps') is not False or
+                        fs.get('labelX', 0) <= fs.get('buttonMaxX', 0) or
+                        fs.get('longLabelX', 0) <= fs.get('buttonMaxX', 0) or
+                        abs(fs.get('labelMidX', 0) - fs.get('titlebarWidth', 0) / 2) > 2.0):
+                    raise Failure(f'titlebarFullScreen: bad fullscreen layout: {fs_info!r}')
+                if (fs_info.get('restoredToolbarVisible') is not True or
+                        fs_info.get('restoredTitleHidden') is not True or
+                        fs_info.get('restoredDirectLabel') is not False):
+                    raise Failure(f'titlebarFullScreen: bad restored layout: {fs_info!r}')
+
             act('newWindowForTab:')
             t.wait('a tab', lambda got: len(got) == 2)
             act('newWindowForTab:')

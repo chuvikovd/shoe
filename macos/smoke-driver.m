@@ -34,6 +34,7 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 
+#include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -745,6 +746,98 @@ switcher_button(NSWindow *window)
 }
 
 /*
+ * Verifies the titlebar layout when entering/exiting full screen without tabs:
+ * the toolbar hides, native left-aligned title stays hidden, and the centered
+ * fullscreen title label does not overlap the Switch Terminal button.
+ */
+static void
+titlebar_fullscreen(NSWindow *window)
+{
+    SEL sel = NSSelectorFromString(@"updateToolbarInFullScreen:");
+    if (![window respondsToSelector:sel] || window.toolbar == nil) {
+        write_json(@"titlebar_fullscreen", @{@"skipped": @YES});
+        return;
+    }
+
+    NSView *frame = window.contentView;
+    while (frame.superview != nil)
+        frame = frame.superview;
+    NSView *titlebar = (frame != nil && [frame respondsToSelector:NSSelectorFromString(@"titlebarView")])
+        ? [frame valueForKey:@"titlebarView"] : nil;
+    if (![titlebar isKindOfClass:[NSView class]]) {
+        write_json(@"titlebar_fullscreen", @{@"error": @"no titlebarView"});
+        return;
+    }
+
+    NSString *savedTitle = window.title;
+    window.title = @"Shoe";
+
+    void (*update)(id, SEL, BOOL) = (void (*)(id, SEL, BOOL))objc_msgSend;
+    update(window, sel, YES);
+    [frame layoutSubtreeIfNeeded];
+    [titlebar layoutSubtreeIfNeeded];
+
+    NSView *btn = find_class_view(titlebar, @"FootSwitcherButton");
+    NSTextField *label = nil;
+    for (NSView *sub in titlebar.subviews) {
+        if ([NSStringFromClass([sub class]) isEqualToString:@"FootTitleLabel"]) {
+            label = (NSTextField *)sub;
+            break;
+        }
+    }
+
+    const NSRect btnRect = btn != nil ? [btn convertRect:btn.bounds toView:titlebar] : NSZeroRect;
+    const NSRect labelRect = label != nil ? [label convertRect:label.bounds toView:titlebar] : NSZeroRect;
+    const BOOL fsToolbarVisible = window.toolbar.visible;
+    const BOOL fsTitleHidden = window.titleVisibility == NSWindowTitleHidden;
+    const BOOL labelVisible = label != nil && !label.hidden && !NSIsEmptyRect(labelRect);
+    const BOOL overlaps = btn != nil && label != nil && NSIntersectsRect(btnRect, labelRect);
+
+    /* Very long title must stay clear of the Switch Terminal button and right edge */
+    window.title = [@"" stringByPaddingToLength:240 withString:@"long-path-segment/" startingAtIndex:0];
+    [frame layoutSubtreeIfNeeded];
+    [titlebar layoutSubtreeIfNeeded];
+    const NSRect longRect = label != nil ? [label convertRect:label.bounds toView:titlebar] : NSZeroRect;
+    const BOOL longOverlaps = btn != nil && label != nil && NSIntersectsRect(btnRect, longRect);
+
+    NSDictionary *fs = @{
+        @"toolbarVisible": @(fsToolbarVisible),
+        @"titleHidden": @(fsTitleHidden),
+        @"titlebarWidth": @(NSWidth(titlebar.bounds)),
+        @"hasButton": @((BOOL)(btn != nil && !btn.hidden)),
+        @"buttonX": @(NSMinX(btnRect)),
+        @"buttonMaxX": @(NSMaxX(btnRect)),
+        @"labelVisible": @(labelVisible),
+        @"labelText": @"Shoe",
+        @"labelX": @(NSMinX(labelRect)),
+        @"labelMidX": @(NSMidX(labelRect)),
+        @"overlaps": @(overlaps),
+        @"longLabelX": @(NSMinX(longRect)),
+        @"longOverlaps": @(longOverlaps),
+    };
+
+    window.title = savedTitle;
+    update(window, sel, NO);
+    [frame layoutSubtreeIfNeeded];
+    [titlebar layoutSubtreeIfNeeded];
+
+    BOOL restoredDirectLabel = NO;
+    for (NSView *sub in titlebar.subviews) {
+        if ([NSStringFromClass([sub class]) isEqualToString:@"FootTitleLabel"] && !sub.hidden) {
+            restoredDirectLabel = YES;
+            break;
+        }
+    }
+
+    write_json(@"titlebar_fullscreen", @{
+        @"fullscreen": fs,
+        @"restoredToolbarVisible": @(window.toolbar.visible),
+        @"restoredTitleHidden": @((BOOL)(window.titleVisibility == NSWindowTitleHidden)),
+        @"restoredDirectLabel": @(restoredDirectLabel),
+    });
+}
+
+/*
  * A key is pressed, e.g. "cmd+shift+y", "delete", "escape": an event of
  * this application's only (nothing is posted to the system). The key is
  * the one that types the character in the keyboard layout there is.
@@ -1066,6 +1159,11 @@ poll_action(void)
 
     if ([action isEqualToString:@"switcherButton"]) {
         switcher_button(splits.window);
+        return;
+    }
+
+    if ([action isEqualToString:@"titlebarFullScreen"]) {
+        titlebar_fullscreen(splits.window);
         return;
     }
 

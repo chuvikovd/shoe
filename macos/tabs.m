@@ -109,7 +109,7 @@ find_superview(NSView *view, NSString *name)
     return nil;
 }
 
-/* The window's title without tabs (in the toolbar): it takes no clicks */
+/* The window's title without tabs (in the toolbar, or titlebar in full screen): it takes no clicks */
 @interface FootTitleLabel : NSTextField
 @end
 
@@ -121,6 +121,19 @@ find_superview(NSView *view, NSString *name)
 }
 
 @end
+
+static FootTitleLabel *
+make_title_label(void)
+{
+    FootTitleLabel *label = [FootTitleLabel labelWithString:@"Shoe"];
+    label.font = [NSFont titleBarFontOfSize:0];
+    label.alignment = NSTextAlignmentCenter;
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    label.accessibilityElement = NO;
+    [label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                    forOrientation:NSLayoutConstraintOrientationHorizontal];
+    return label;
+}
 
 /* Tab accessory label: speaks plain-language status to VoiceOver instead of geometric glyphs */
 @interface FootTabLabel : NSTextField
@@ -228,7 +241,9 @@ find_superview(NSView *view, NSString *name)
 - (void)mouseDown:(NSEvent *)event
 {
     if (switcher_is_open()) {
-        [self.window makeKeyAndOrderFront:nil];
+        NSWindow *target = [self.target isKindOfClass:[NSWindow class]]
+            ? (NSWindow *)self.target : self.window;
+        [target makeKeyAndOrderFront:nil];
         switcher_close();
         return;
     }
@@ -262,6 +277,7 @@ find_superview(NSView *view, NSString *name)
     /* macos-titlebar-style=tabs */
     BOOL _titlebarTabs;
     FootTitleLabel *_titleLabel;
+    FootTitleLabel *_fullScreenTitleLabel;
     NSColor *_titlebarColor;
     id _tabBarObserver;
     BOOL _hasTabBar;
@@ -516,17 +532,17 @@ find_superview(NSView *view, NSString *name)
     _titlebarTabs = YES;
 
     /*
-     * The tabs have the titles. Without tabs, the toolbar has it: in the
-     * middle, as usual (a window's own title would be on the left)
+     * The tabs have the titles. Without tabs, the toolbar has it (or our
+     * titlebar label in full screen, when the toolbar is hidden): in the
+     * middle, as usual (a window's own title would be on the left, over
+     * the Switch Terminal button)
      */
     self.titleVisibility = NSWindowTitleHidden;
 
-    _titleLabel = [FootTitleLabel labelWithString:@"Shoe"];
-    _titleLabel.font = [NSFont titleBarFontOfSize:0];
-    _titleLabel.alignment = NSTextAlignmentCenter;
-    _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-    [_titleLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
-                                          forOrientation:NSLayoutConstraintOrientationHorizontal];
+    _titleLabel = make_title_label();
+    _fullScreenTitleLabel = make_title_label();
+    _fullScreenTitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _fullScreenTitleLabel.hidden = YES;
 
     /*
      * Its own: AppKit keeps toolbars with the same identifier alike (e.g.
@@ -551,9 +567,21 @@ find_superview(NSView *view, NSString *name)
                             object:self queue:nil usingBlock:^(NSNotification *n) {
                                 [weak_self updateToolbarInFullScreen:YES];
                             }],
+        [center addObserverForName:NSWindowDidEnterFullScreenNotification
+                            object:self queue:nil usingBlock:^(NSNotification *n) {
+                                [weak_self updateToolbar];
+                                [weak_self updateTitlebar];
+                                [weak_self updateWaitingIndicator];
+                            }],
         [center addObserverForName:NSWindowWillExitFullScreenNotification
                             object:self queue:nil usingBlock:^(NSNotification *n) {
                                 [weak_self updateToolbarInFullScreen:NO];
+                            }],
+        [center addObserverForName:NSWindowDidExitFullScreenNotification
+                            object:self queue:nil usingBlock:^(NSNotification *n) {
+                                [weak_self updateToolbar];
+                                [weak_self updateTitlebar];
+                                [weak_self updateWaitingIndicator];
                             }],
     ];
 }
@@ -561,7 +589,8 @@ find_superview(NSView *view, NSString *name)
 /*
  * In full screen, the toolbar is there for the tabs only: without them,
  * it'd be a bar with nothing in it. The titlebar is then as usual in full
- * screen (shown with the menu bar), with the window's own title.
+ * screen (shown with the menu bar), with our centered title label so it
+ * stays clear of the Switch Terminal button next to the window buttons.
  */
 - (void)updateToolbar
 {
@@ -578,9 +607,53 @@ find_superview(NSView *view, NSString *name)
     if (self.toolbar.visible != visible)
         self.toolbar.visible = visible;
 
-    const NSWindowTitleVisibility title = visible ? NSWindowTitleHidden : NSWindowTitleVisible;
+    const BOOL custom_title = [self updateFullScreenTitle:full_screen];
+    const NSWindowTitleVisibility title = (visible || custom_title)
+        ? NSWindowTitleHidden : NSWindowTitleVisible;
     if (self.titleVisibility != title)
         self.titleVisibility = title;
+}
+
+- (BOOL)updateFullScreenTitle:(BOOL)full_screen
+{
+    if (!_titlebarTabs || _fullScreenTitleLabel == nil)
+        return NO;
+
+    const BOOL show = full_screen && !_hasTabBar;
+    if (!show) {
+        _fullScreenTitleLabel.hidden = YES;
+        if (_fullScreenTitleLabel.superview != nil)
+            [_fullScreenTitleLabel removeFromSuperview];
+        return NO;
+    }
+
+    NSView *titlebar = [self titlebarView];
+    if (titlebar == nil) {
+        _fullScreenTitleLabel.hidden = YES;
+        return NO;
+    }
+
+    if (_fullScreenTitleLabel.superview != titlebar) {
+        [_fullScreenTitleLabel removeFromSuperview];
+        [titlebar addSubview:_fullScreenTitleLabel];
+
+        NSLayoutConstraint *centerX = [_fullScreenTitleLabel.centerXAnchor
+            constraintEqualToAnchor:titlebar.centerXAnchor];
+        centerX.priority = NSLayoutPriorityDefaultLow - 1;
+        [NSLayoutConstraint activateConstraints:@[
+            centerX,
+            [_fullScreenTitleLabel.centerYAnchor constraintEqualToAnchor:titlebar.centerYAnchor],
+            [_fullScreenTitleLabel.leftAnchor
+                constraintGreaterThanOrEqualToAnchor:titlebar.leftAnchor
+                                            constant:[self tabBarLeftOffset] + 10],
+            [_fullScreenTitleLabel.rightAnchor
+                constraintLessThanOrEqualToAnchor:titlebar.rightAnchor
+                                         constant:-12],
+        ]];
+    }
+    _fullScreenTitleLabel.appearance = self.appearance;
+    _fullScreenTitleLabel.hidden = NO;
+    return YES;
 }
 
 - (void)setTitle:(NSString *)title
@@ -589,6 +662,7 @@ find_superview(NSView *view, NSString *name)
 
     /* Not empty: NSToolbar removes items without a size */
     _titleLabel.stringValue = title.length > 0 ? title : @" ";
+    _fullScreenTitleLabel.stringValue = title != nil ? title : @"";
 }
 
 - (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar
@@ -620,12 +694,14 @@ find_superview(NSView *view, NSString *name)
 {
     [super becomeMainWindow];
     _titleLabel.textColor = NSColor.labelColor;
+    _fullScreenTitleLabel.textColor = NSColor.labelColor;
 
     /* Only the main window of the tabs has the tab bar */
     if (_titlebarTabs) {
         [self updateToolbar];
         [self setUpTabBar];
         [self updateTitlebar];
+        [self updateWaitingIndicator];
     }
 }
 
@@ -637,6 +713,7 @@ find_superview(NSView *view, NSString *name)
     if (_titlebarTabs && place != NSWindowOut) {
         __weak FootWindow *weak_self = self;
         perform_soon(^{
+            [weak_self updateToolbar];
             [weak_self updateTitlebar];
             [weak_self updateWaitingIndicator];
         });
@@ -647,6 +724,7 @@ find_superview(NSView *view, NSString *name)
 {
     [super resignMainWindow];
     _titleLabel.textColor = NSColor.secondaryLabelColor;
+    _fullScreenTitleLabel.textColor = NSColor.secondaryLabelColor;
 }
 
 /* The view in the titlebar (out of the window, in full screen) */
@@ -836,9 +914,11 @@ find_superview(NSView *view, NSString *name)
     const BOOL light = .299 * r + .587 * g + .114 * b > .5;
     self.appearance = [NSAppearance appearanceNamed:
         light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+    _fullScreenTitleLabel.appearance = self.appearance;
 
     [self updateTitlebar];
     if (_waitingButton != nil) {
+        _waitingButton.appearance = self.appearance;
         _waitingButton.cutoutColor = color;
         [_waitingButton refreshAppearance];
     }
@@ -937,6 +1017,7 @@ find_superview(NSView *view, NSString *name)
         _waitingButton.accessibilityLabel = @"Switch Terminal";
         _waitingButton.accessibilityHelp = @"⌘P";
     }
+    _waitingButton.appearance = self.appearance;
     _waitingButton.cutoutColor = _titlebarColor;
     [_waitingButton refreshAppearance];
 
