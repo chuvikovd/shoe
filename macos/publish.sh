@@ -192,6 +192,7 @@ trap '[[ $tag_pushed == yes ]] || git tag -d "$tag" >/dev/null' EXIT
 
 dist=build-release/dist
 zip=$dist/Shoe-$version.zip
+dmg=$dist/Shoe-$version.dmg
 
 signature=$("$sparkle/bin/sign_update" --account "$SPARKLE_ACCOUNT" "$zip") ||
     fail "sign_update failed"
@@ -264,7 +265,7 @@ EOF
 echo "==> GitHub release"
 git push -q origin "refs/tags/$tag"
 tag_pushed=yes
-gh release create "$tag" "$zip" "$dist/appcast.xml" -R "$REPO" \
+gh release create "$tag" "$dmg" "$zip" "$dist/appcast.xml" -R "$REPO" \
     --verify-tag --title "Shoe $version" --notes-file "$notes"
 
 echo "==> Homebrew cask"

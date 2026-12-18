@@ -8,8 +8,8 @@
 #include "terminal.h"
 
 #define PAD 8.0
-#define PANEL_RADIUS 18.0
-#define ITEM_RADIUS 10.0
+#define PANEL_RADIUS 22.0
+#define ITEM_RADIUS 14.0
 #define SEARCH_HEIGHT 34.0
 #define LIST_GAP 6.0
 #define SEPARATOR_HEIGHT 13.0
@@ -340,7 +340,7 @@ edit_key(NSEvent *event)
 
 - (BOOL)isEmphasized
 {
-    return YES;
+    return NO;
 }
 
 - (void)drawBackgroundInRect:(NSRect)dirtyRect
@@ -354,7 +354,7 @@ edit_key(NSEvent *event)
 
     const CGFloat r = MIN(ITEM_RADIUS, NSHeight(pill) / 2.0);
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:r yRadius:r];
-    [[NSColor.labelColor colorWithAlphaComponent:0.065] setFill];
+    [[NSColor.labelColor colorWithAlphaComponent:0.055] setFill];
     [path fill];
 }
 
@@ -367,10 +367,29 @@ edit_key(NSEvent *event)
     if (NSIsEmptyRect(pill))
         return;
 
+    NSAppearanceName match = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[
+        NSAppearanceNameDarkAqua, NSAppearanceNameAqua]];
+    const BOOL dark = [match isEqualToString:NSAppearanceNameDarkAqua];
+    const BOOL highContrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+
     const CGFloat r = MIN(ITEM_RADIUS, NSHeight(pill) / 2.0);
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:r yRadius:r];
-    [NSColor.selectedContentBackgroundColor setFill];
+    [(dark
+        ? [NSColor.whiteColor colorWithAlphaComponent:highContrast ? 0.20 : 0.12]
+        : [NSColor.blackColor colorWithAlphaComponent:highContrast ? 0.14 : 0.075]) setFill];
     [path fill];
+
+    if (highContrast) {
+        const NSRect strokeRect = NSInsetRect(pill, 0.5, 0.5);
+        NSBezierPath *border = [NSBezierPath bezierPathWithRoundedRect:strokeRect
+                                                               xRadius:MAX(0, r - 0.5)
+                                                               yRadius:MAX(0, r - 0.5)];
+        border.lineWidth = 1.0;
+        [(dark
+            ? [NSColor.whiteColor colorWithAlphaComponent:0.36]
+            : [NSColor.blackColor colorWithAlphaComponent:0.28]) setStroke];
+        [border stroke];
+    }
 }
 
 - (void)drawRect:(NSRect)dirtyRect
@@ -391,6 +410,22 @@ edit_key(NSEvent *event)
                                      NSCompositingOperationSourceOver);
         }
         return;
+    }
+
+    /* Subtle Apple Control Center-style inset hairline between rows */
+    if (self.showDivider && !self.selected && !self.nextRowSelected && !self.hovered) {
+        const CGFloat native = self.window.backingScaleFactor > 0
+            ? self.window.backingScaleFactor : 2.0;
+        const CGFloat scale = app_backing_scale(native);
+        const CGFloat px = 1.0 / scale;
+        const CGFloat y = self.isFlipped ? (NSHeight(self.bounds) - px) : 0.0;
+        const CGFloat inset = 16.0;
+        const CGFloat width = NSWidth(self.bounds) - 2.0 * inset;
+        if (width > 0) {
+            [[NSColor.labelColor colorWithAlphaComponent:0.10] setFill];
+            NSRectFillUsingOperation(NSMakeRect(inset, y, width, px),
+                                     NSCompositingOperationSourceOver);
+        }
     }
 
     if (self.splitPos == FootPickerSplitNone)
@@ -551,8 +586,25 @@ static __weak FootPicker *active_picker;
     };
     self.panel = panel;
 
-    FootPickerContentView *content = [[FootPickerContentView alloc] init];
-    panel.contentView = content;
+    NSView *content = nil;
+#if defined(__MAC_26_0)
+    if (@available(macOS 26.0, *)) {
+        NSGlassEffectView *glassView = [[NSGlassEffectView alloc] init];
+        glassView.style = NSGlassEffectViewStyleRegular;
+        glassView.cornerRadius = PANEL_RADIUS;
+        content = [[NSView alloc] init];
+        content.wantsLayer = YES;
+        content.layer.cornerRadius = PANEL_RADIUS;
+        content.layer.cornerCurve = kCACornerCurveContinuous;
+        content.layer.masksToBounds = YES;
+        glassView.contentView = content;
+        panel.contentView = glassView;
+    } else
+#endif
+    {
+        content = [[FootPickerContentView alloc] init];
+        panel.contentView = content;
+    }
 
     FootPickerSearchBox *searchBox = [[FootPickerSearchBox alloc] init];
     searchBox.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1123,13 +1175,16 @@ static __weak FootPicker *active_picker;
 
     if ([self isSeparatorRow:row]) {
         view.separator = YES;
+        view.showDivider = NO;
         view.hovered = NO;
         view.splitPos = FootPickerSplitNone;
         view.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
         view.accessibilityElement = NO;
         view.accessibilityHidden = YES;
     } else {
+        const NSInteger total = [self.delegate numberOfRowsInPicker:self];
         view.separator = NO;
+        view.showDivider = self.showsRowDividers && (row + 1 < total) && ![self isSeparatorRow:row + 1];
         view.hovered = (row == self.pickerTable.hoveredRow);
         id<FootPickerDelegate> d = self.delegate;
         view.splitPos = [d respondsToSelector:@selector(picker:splitPositionForRow:)]

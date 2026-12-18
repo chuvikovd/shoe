@@ -270,14 +270,12 @@ apply_settings(void)
     app_run_hooks();
 }
 
-@implementation FootThemesMenu
-
-- (void)selectTheme:(NSMenuItem *)item
+static BOOL
+apply_theme(FootTheme *theme)
 {
-    FootTheme *theme = item.representedObject;
     FootThemeSettings *s = load_settings(YES);
     if (s == nil)
-        return;
+        return NO;
 
     /*
      * A dark theme while the system is light (or the other way round)
@@ -328,8 +326,17 @@ apply_settings(void)
     if (unseen && s.follow_line < 0)
         [s.lines insertObject:@"macos-follow-appearance=no" atIndex:[s.ini top]];
 
-    if (save_settings(s))
-        apply_settings();
+    if (!save_settings(s))
+        return NO;
+    apply_settings();
+    return YES;
+}
+
+@implementation FootThemesMenu
+
+- (void)selectTheme:(NSMenuItem *)item
+{
+    apply_theme(item.representedObject);
 }
 
 - (void)defaultColors:(NSMenuItem *)item
@@ -453,4 +460,100 @@ void
 themes_warmup(void)
 {
     (void)bundled_themes();
+}
+
+BOOL
+themes_apply_name(NSString *name)
+{
+    for (FootTheme *theme in bundled_themes()) {
+        if ([theme.name isEqualToString:name])
+            return apply_theme(theme);
+    }
+    return NO;
+}
+
+BOOL
+themes_set_appearance_mode(NSString *mode)
+{
+    FootIni *ini = [FootIni load:YES];
+    if (ini == nil)
+        return NO;
+
+    if ([mode isEqualToString:@"auto"]) {
+        [ini set:@"macos-follow-appearance" in:@"main" to:@"yes"];
+    } else if ([mode isEqualToString:@"dark"]) {
+        [ini set:@"macos-follow-appearance" in:@"main" to:@"no"];
+        [ini set:@"initial-color-theme" in:@"main" to:@"dark"];
+    } else if ([mode isEqualToString:@"light"]) {
+        [ini set:@"macos-follow-appearance" in:@"main" to:@"no"];
+        [ini set:@"initial-color-theme" in:@"main" to:@"light"];
+    } else {
+        return NO;
+    }
+
+    if (![ini save])
+        return NO;
+    apply_settings();
+    return YES;
+}
+
+NSString *
+themes_current_name(void)
+{
+    FootThemeSettings *s = load_settings(NO);
+    if (s == nil || s.selected.count == 0)
+        return nil;
+    return s.selected.anyObject;
+}
+
+NSDictionary<NSString *, NSString *> *
+themes_read_colors(NSString *name)
+{
+    NSString *dir = themes_dir();
+    if (dir == nil || name.length == 0)
+        return nil;
+
+    NSString *path = [dir stringByAppendingPathComponent:name];
+    NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    if (text == nil)
+        return nil;
+
+    NSMutableDictionary<NSString *, NSString *> *colors = [NSMutableDictionary dictionary];
+    NSString *section = @"";
+    BOOL hasDark = NO, hasLight = NO;
+
+    for (NSString *raw in [text componentsSeparatedByString:@"\n"]) {
+        NSString *line = trim(raw);
+        if (line.length == 0 || [line hasPrefix:@"#"])
+            continue;
+        if ([line hasPrefix:@"["]) {
+            section = line;
+            if ([section isEqualToString:@"[colors-dark]"])
+                hasDark = YES;
+            else if ([section isEqualToString:@"[colors-light]"])
+                hasLight = YES;
+            continue;
+        }
+        if (![section isEqualToString:@"[colors-dark]"] &&
+            ![section isEqualToString:@"[colors-light]"] &&
+            ![section isEqualToString:@"[colors]"])
+            continue;
+
+        const NSRange eq = [line rangeOfString:@"="];
+        if (eq.location == NSNotFound)
+            continue;
+        NSString *key = trim([line substringToIndex:eq.location]);
+        NSString *val = trim([line substringFromIndex:eq.location + 1]);
+        const NSRange hash = [val rangeOfString:@"#"];
+        if (hash.location != NSNotFound)
+            val = trim([val substringToIndex:hash.location]);
+        if (val.length == 6 && colors[key] == nil)
+            colors[key] = val;
+    }
+
+    if (colors[@"background"] == nil || colors[@"foreground"] == nil)
+        return nil;
+    colors[@"_dark"] = hasDark ? @"1" : @"0";
+    colors[@"_light"] = hasLight ? @"1" : @"0";
+    return colors;
 }

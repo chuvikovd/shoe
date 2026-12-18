@@ -148,5 +148,21 @@ rm "$zip"
 ditto -c -k --keepParent "$app" "$zip"
 spctl --assess --type execute "$app"
 
+echo "==> Building DMG"
+dmg=$dist/Shoe-$version.dmg
+macos/dmg/make-dmg.sh "$app" "$dmg" "Shoe $version"
+codesign --force --timestamp --sign "$SIGN_IDENTITY" "$dmg"
+xcrun notarytool submit "$dmg" --keychain-profile "$NOTARY_PROFILE" --wait --timeout 30m \
+    --output-format plist > "$dist/notary-dmg.plist"
+dmg_status=$(plutil -extract status raw -o - "$dist/notary-dmg.plist")
+if [[ $dmg_status != Accepted ]]; then
+    dmg_id=$(plutil -extract id raw -o - "$dist/notary-dmg.plist")
+    xcrun notarytool log "$dmg_id" --keychain-profile "$NOTARY_PROFILE" >&2 || true
+    fail "DMG notarization: $dmg_status"
+fi
+xcrun stapler staple "$dmg"
+
 echo "==> $zip"
 shasum -a 256 "$zip"
+echo "==> $dmg"
+shasum -a 256 "$dmg"

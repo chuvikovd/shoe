@@ -368,6 +368,13 @@ wayl_run(struct wayland *wayl, volatile sig_atomic_t *aborted, bool keep_running
     /* The menus' keys that foot.ini has */
     shortcuts_apply(windows_initial_config());
 
+    if (app.launched_as_app && !app.server) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            onboarding_maybe_show();
+        });
+    }
+    updates_maybe_preview();
+
     /* foot @ (control.h): the application's too */
     control_init(wayl->fdm, wayl,
                  app.launched_as_app && !app.server &&
@@ -1172,7 +1179,7 @@ create_menu(void)
         NSMenuItem *item = [[NSMenuItem alloc] init];
         NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Shoe"];
 
-        [menu addItem:menu_item(@"About Shoe", @selector(orderFrontStandardAboutPanel:), @"", 0)];
+        [menu addItem:menu_item(@"About Shoe", @selector(showAbout:), @"", 0)];
         NSMenuItem *updates = updates_menu_item();
         if (updates != nil)
             [menu addItem:updates];
@@ -1187,6 +1194,7 @@ create_menu(void)
         [menu addItem:menu_item(@"Secure Keyboard Entry", @selector(toggleSecureInput:), @"", 0)];
         /* Their skill for shoe @ (agents.m) */
         [menu addItem:menu_item(@"Set Up Shoe for Agents…", @selector(setUpAgents:), @"", 0)];
+        [menu addItem:menu_item(@"Welcome to Shoe…", @selector(showOnboarding:), @"", 0)];
         [menu addItem:[NSMenuItem separatorItem]];
 
         NSMenuItem *services = menu_item(@"Services", nil, @"", 0);
@@ -1754,6 +1762,18 @@ app_remove_footd(NSString *host)
 - (void)changeShortcut:(id)sender
 {
     shortcuts_change();
+}
+
+- (void)showAbout:(id)sender
+{
+    (void)sender;
+    about_show();
+}
+
+- (void)showOnboarding:(id)sender
+{
+    (void)sender;
+    onboarding_show();
 }
 
 - (void)setUpAgents:(id)sender

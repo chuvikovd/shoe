@@ -37,9 +37,9 @@
  * match.
  */
 
-#define WIDTH 500
-#define MIN_WIDTH 320
-#define ROW_HEIGHT 42
+#define WIDTH 520
+#define MIN_WIDTH 340
+#define ROW_HEIGHT 52
 #define MAX_ROWS 10
 
 typedef NS_ENUM(NSInteger, FootSwitcherScope) {
@@ -687,21 +687,6 @@ status_urgency(enum status_state state)
     }
 }
 
-static NSColor *
-status_color(enum status_state state)
-{
-    switch (state) {
-    case STATUS_BLOCKED: return NSColor.systemOrangeColor;
-    case STATUS_ERROR:   return NSColor.systemRedColor;
-    case STATUS_DONE:    return NSColor.systemGreenColor;
-    case STATUS_WORKING:
-    case STATUS_IDLE:
-    case STATUS_NONE:
-    default:
-        return NSColor.secondaryLabelColor;
-    }
-}
-
 static BOOL
 is_boundary_cp(uint32_t cp)
 {
@@ -1055,19 +1040,19 @@ collect_entries(NSMutableDictionary<NSNumber *, FootProcInfo *> *proc_cache)
 
             switch (status.state) {
             case STATUS_BLOCKED:
-                e.statusLabel = status.kind == STATUS_KIND_PERMISSION ? @"permission"
-                    : status.kind == STATUS_KIND_AUTH ? @"auth"
-                    : status.kind == STATUS_KIND_QUESTION ? @"question" : @"waiting";
+                e.statusLabel = status.kind == STATUS_KIND_PERMISSION ? @"Permission"
+                    : status.kind == STATUS_KIND_AUTH ? @"Auth"
+                    : status.kind == STATUS_KIND_QUESTION ? @"Question" : @"Waiting";
                 break;
             case STATUS_ERROR:
-                e.statusLabel = @"error";
+                e.statusLabel = @"Error";
                 break;
             case STATUS_DONE:
-                e.statusLabel = @"done";
+                e.statusLabel = @"Done";
                 break;
             case STATUS_WORKING:
                 e.statusLabel = status.progress >= 0
-                    ? [NSString stringWithFormat:@"%d%%", status.progress] : @"working";
+                    ? [NSString stringWithFormat:@"%d%%", status.progress] : @"Working";
                 break;
             case STATUS_IDLE:
             case STATUS_NONE:
@@ -1083,7 +1068,7 @@ collect_entries(NSMutableDictionary<NSNumber *, FootProcInfo *> *proc_cache)
             if (status.state == STATUS_BLOCKED)
                 [tokens addObject:@"waiting"];
             if (e.statusLabel.length > 0)
-                [tokens addObject:e.statusLabel];
+                [tokens addObject:e.statusLabel.lowercaseString];
             if (e.statusApp.length > 0)
                 [tokens addObject:e.statusApp];
             e.statusTokens = tokens;
@@ -1160,15 +1145,114 @@ collect_entries(NSMutableDictionary<NSNumber *, FootProcInfo *> *proc_cache)
 
 @end
 
+/* Refined soft-tinted status capsule rendered inline on the right of a switcher row */
+@interface FootSwitcherStatusPill : NSView
+@property (nonatomic) enum status_state status;
+@property (nonatomic) int progress;
+@property (nonatomic, copy) NSString *label;
+@end
+
+@implementation FootSwitcherStatusPill
+
+- (BOOL)isFlipped
+{
+    return YES;
+}
+
+- (NSFont *)pillFont
+{
+    return [NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightMedium];
+}
+
+- (NSSize)intrinsicContentSize
+{
+    if (self.label.length == 0 || self.status == STATUS_NONE || self.status == STATUS_IDLE)
+        return NSZeroSize;
+
+    const NSSize textSz = [self.label sizeWithAttributes:@{NSFontAttributeName: [self pillFont]}];
+    const CGFloat badge = 11.0;
+    const CGFloat padL = 6.0;
+    const CGFloat gap = 4.0;
+    const CGFloat padR = 8.0;
+    return NSMakeSize(ceil(padL + badge + gap + textSz.width + padR), 22.0);
+}
+
+- (void)drawRect:(NSRect)dirtyRect
+{
+    if (self.label.length == 0 || self.status == STATUS_NONE || self.status == STATUS_IDLE)
+        return;
+
+    CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+    if (ctx == nil)
+        return;
+
+    NSAppearanceName match = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[
+        NSAppearanceNameDarkAqua, NSAppearanceNameAqua]];
+    const BOOL dark = [match isEqualToString:NSAppearanceNameDarkAqua];
+    const BOOL highContrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+
+    /* Quiet Apple Control Center-style monochrome capsule pill */
+    NSColor *fill = [NSColor.labelColor colorWithAlphaComponent:dark ? (highContrast ? 0.18 : 0.10) : (highContrast ? 0.12 : 0.06)];
+    NSColor *textColor = (self.status == STATUS_BLOCKED || self.status == STATUS_ERROR)
+        ? [NSColor.labelColor colorWithAlphaComponent:0.88]
+        : NSColor.secondaryLabelColor;
+
+    const NSRect r = self.bounds;
+    const CGFloat radius = NSHeight(r) * 0.5;
+    NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
+    [fill setFill];
+    [bg fill];
+
+    if (highContrast) {
+        NSBezierPath *border = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 0.5, 0.5)
+                                                               xRadius:MAX(0, radius - 0.5)
+                                                               yRadius:MAX(0, radius - 0.5)];
+        border.lineWidth = 1.0;
+        [[NSColor.labelColor colorWithAlphaComponent:0.28] setStroke];
+        [border stroke];
+    }
+
+    const CGFloat badge = 11.0;
+    const CGFloat bx = 6.0;
+    const CGFloat by = (NSHeight(r) - badge) * 0.5;
+    if (self.status == STATUS_BLOCKED) {
+        /* Single system accent dot matching Apple's titlebar status pill */
+        const CGFloat dr = 2.6;
+        const CGFloat cx = bx + badge * 0.5;
+        const CGFloat cy = by + badge * 0.5;
+        [NSColor.controlAccentColor setFill];
+        CGContextFillEllipseInRect(ctx, CGRectMake(cx - dr, cy - dr, dr * 2.0, dr * 2.0));
+    } else {
+        status_draw_badge(ctx, CGRectMake(bx, by, badge, badge), self.status, self.progress, dark, YES, YES);
+    }
+
+    NSDictionary *attrs = @{
+        NSFontAttributeName: [self pillFont],
+        NSForegroundColorAttributeName: textColor,
+    };
+    const NSSize textSz = [self.label sizeWithAttributes:attrs];
+    const CGFloat tx = bx + badge + 4.0;
+    const CGFloat ty = floor((NSHeight(r) - textSz.height) * 0.5) - 0.5;
+    [self.label drawAtPoint:NSMakePoint(tx, ty) withAttributes:attrs];
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self setNeedsDisplay:YES];
+}
+
+@end
+
 @interface FootSwitcherMetaCell : NSTableCellView
+@property (nonatomic) FootSwitcherStatusPill *statusPill;
 @property (nonatomic) NSTextField *tagLabel;
 @property (nonatomic) NSImageView *scopeIcon;
+@property (nonatomic) NSView *keyBadge;
 @property (nonatomic) NSTextField *keyLabel;
-@property (nonatomic) NSTextField *secondary;
-@property (nonatomic) NSLayoutConstraint *topTop;
-@property (nonatomic) NSLayoutConstraint *topCenterY;
+@property (nonatomic) enum status_state statusState;
+@property (nonatomic) int statusProgress;
 @property (nonatomic, copy) NSString *statusLabelText;
-@property (nonatomic) NSColor *statusColorValue;
 @property (nonatomic) BOOL isCurrentEntry;
 - (void)updateAppearance;
 @end
@@ -1177,38 +1261,32 @@ collect_entries(NSMutableDictionary<NSNumber *, FootProcInfo *> *proc_cache)
 
 - (void)updateAppearance
 {
-    const BOOL emphasized = (self.backgroundStyle == NSBackgroundStyleEmphasized);
-
     if (self.isCurrentEntry) {
-        self.scopeIcon.contentTintColor = emphasized
-            ? [NSColor.whiteColor colorWithAlphaComponent:0.92]
-            : NSColor.controlAccentColor;
+        self.scopeIcon.contentTintColor = [NSColor.labelColor colorWithAlphaComponent:0.55];
     } else {
-        self.scopeIcon.contentTintColor = emphasized
-            ? [NSColor.whiteColor colorWithAlphaComponent:0.85]
-            : [NSColor.secondaryLabelColor colorWithAlphaComponent:0.75];
+        self.scopeIcon.contentTintColor = [NSColor.secondaryLabelColor colorWithAlphaComponent:0.70];
     }
 
-    const BOOL has_status = self.statusLabelText.length > 0;
-    self.secondary.hidden = !has_status;
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        self.keyBadge.layer.backgroundColor =
+            [NSColor.labelColor colorWithAlphaComponent:0.11].CGColor;
+    }];
+    self.keyBadge.hidden = self.keyLabel.hidden;
+
+    const BOOL has_status = self.statusLabelText.length > 0 &&
+        self.statusState != STATUS_NONE && self.statusState != STATUS_IDLE;
+    self.statusPill.hidden = !has_status;
     if (has_status) {
-        self.topCenterY.active = NO;
-        self.topTop.active = YES;
-        self.secondary.stringValue = self.statusLabelText;
-        self.secondary.textColor = emphasized ? NSColor.whiteColor
-            : (self.statusColorValue != nil ? self.statusColorValue : NSColor.secondaryLabelColor);
-    } else {
-        self.topTop.active = NO;
-        self.topCenterY.active = YES;
-        self.secondary.stringValue = @"";
-        self.secondary.textColor = NSColor.secondaryLabelColor;
+        const BOOL changed = self.statusPill.status != self.statusState ||
+            self.statusPill.progress != self.statusProgress ||
+            ![self.statusPill.label isEqualToString:self.statusLabelText];
+        self.statusPill.status = self.statusState;
+        self.statusPill.progress = self.statusProgress;
+        self.statusPill.label = self.statusLabelText;
+        if (changed)
+            [self.statusPill invalidateIntrinsicContentSize];
+        [self.statusPill setNeedsDisplay:YES];
     }
-}
-
-- (void)setBackgroundStyle:(NSBackgroundStyle)backgroundStyle
-{
-    [super setBackgroundStyle:backgroundStyle];
-    [self updateAppearance];
 }
 
 @end
@@ -1222,8 +1300,8 @@ scope_symbol_image(FootSwitcherScope scope)
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSImageSymbolConfiguration *cur_cfg = [NSImageSymbolConfiguration
-            configurationWithPointSize:10.5 weight:NSFontWeightBold];
-        NSImage *c = [NSImage imageWithSystemSymbolName:@"checkmark"
+            configurationWithPointSize:5.5 weight:NSFontWeightRegular];
+        NSImage *c = [NSImage imageWithSystemSymbolName:@"circle.fill"
                                accessibilityDescription:nil];
         if (c != nil) {
             NSImage *configured = [c imageWithSymbolConfiguration:cur_cfg];
@@ -1284,17 +1362,17 @@ two_line_cell(NSTableView *table, NSString *identifier, NSTextAlignment alignmen
     [cell addSubview:secondary];
     cell.secondary = secondary;
 
-    cell.primaryTop = [primary.topAnchor constraintEqualToAnchor:cell.topAnchor constant:4.5];
+    cell.primaryTop = [primary.topAnchor constraintEqualToAnchor:cell.topAnchor constant:7.5];
     cell.primaryCenterY = [primary.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor];
 
     [NSLayoutConstraint activateConstraints:@[
-        [primary.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:4],
+        [primary.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:6],
         [primary.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
         cell.primaryTop,
 
-        [secondary.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:4],
+        [secondary.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:6],
         [secondary.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
-        [secondary.bottomAnchor constraintEqualToAnchor:cell.bottomAnchor constant:-4.5],
+        [secondary.bottomAnchor constraintEqualToAnchor:cell.bottomAnchor constant:-7.5],
     ]];
     return cell;
 }
@@ -1309,9 +1387,18 @@ meta_cell(NSTableView *table)
     cell = [[FootSwitcherMetaCell alloc] init];
     cell.identifier = @"meta";
 
+    FootSwitcherStatusPill *pill = [[FootSwitcherStatusPill alloc] initWithFrame:NSZeroRect];
+    pill.hidden = YES;
+    [pill setAccessibilityElement:NO];
+    [pill setContentHuggingPriority:NSLayoutPriorityRequired
+                     forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [pill setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+    cell.statusPill = pill;
+
     NSTextField *tag = [NSTextField labelWithString:@""];
     tag.alignment = NSTextAlignmentRight;
-    tag.font = [NSFont systemFontOfSize:11.5];
+    tag.font = [NSFont systemFontOfSize:11.0];
     tag.textColor = NSColor.secondaryLabelColor;
     tag.lineBreakMode = NSLineBreakByTruncatingTail;
     [tag setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
@@ -1327,47 +1414,48 @@ meta_cell(NSTableView *table)
                                    forOrientation:NSLayoutConstraintOrientationHorizontal];
     cell.scopeIcon = icon;
 
+    NSView *keyBadge = [[NSView alloc] init];
+    keyBadge.wantsLayer = YES;
+    keyBadge.layer.cornerRadius = 13.0;
+    keyBadge.layer.masksToBounds = YES;
+    keyBadge.translatesAutoresizingMaskIntoConstraints = NO;
+    [keyBadge setContentHuggingPriority:NSLayoutPriorityRequired
+                         forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [keyBadge setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                       forOrientation:NSLayoutConstraintOrientationHorizontal];
+    cell.keyBadge = keyBadge;
+
     NSTextField *key = [NSTextField labelWithString:@""];
-    key.alignment = NSTextAlignmentRight;
-    key.font = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightRegular];
-    key.textColor = NSColor.secondaryLabelColor;
-    [key setContentHuggingPriority:NSLayoutPriorityRequired
-                    forOrientation:NSLayoutConstraintOrientationHorizontal];
-    [key setContentCompressionResistancePriority:NSLayoutPriorityRequired
-                                  forOrientation:NSLayoutConstraintOrientationHorizontal];
+    key.alignment = NSTextAlignmentCenter;
+    key.font = [NSFont monospacedDigitSystemFontOfSize:11.0 weight:NSFontWeightMedium];
+    key.textColor = [NSColor.labelColor colorWithAlphaComponent:0.82];
+    key.translatesAutoresizingMaskIntoConstraints = NO;
+    [keyBadge addSubview:key];
+    [NSLayoutConstraint activateConstraints:@[
+        [key.leadingAnchor constraintEqualToAnchor:keyBadge.leadingAnchor constant:7.0],
+        [key.trailingAnchor constraintEqualToAnchor:keyBadge.trailingAnchor constant:-7.0],
+        [key.centerYAnchor constraintEqualToAnchor:keyBadge.centerYAnchor],
+        [keyBadge.widthAnchor constraintGreaterThanOrEqualToConstant:28.0],
+        [keyBadge.heightAnchor constraintEqualToConstant:26.0],
+    ]];
     cell.keyLabel = key;
     cell.textField = key;
 
-    NSStackView *top = [NSStackView stackViewWithViews:@[tag, icon, key]];
-    top.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    top.alignment = NSLayoutAttributeCenterY;
-    top.spacing = 6;
-    top.detachesHiddenViews = YES;
-    top.translatesAutoresizingMaskIntoConstraints = NO;
-    [cell addSubview:top];
-
-    NSTextField *secondary = [NSTextField labelWithString:@""];
-    secondary.alignment = NSTextAlignmentRight;
-    secondary.font = [NSFont systemFontOfSize:11];
-    secondary.lineBreakMode = NSLineBreakByTruncatingTail;
-    secondary.translatesAutoresizingMaskIntoConstraints = NO;
-    [cell addSubview:secondary];
-    cell.secondary = secondary;
-
-    cell.topTop = [top.topAnchor constraintEqualToAnchor:cell.topAnchor constant:5];
-    cell.topCenterY = [top.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor];
+    NSStackView *row = [NSStackView stackViewWithViews:@[tag, pill, icon, keyBadge]];
+    row.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    row.alignment = NSLayoutAttributeCenterY;
+    row.spacing = 8.0;
+    row.detachesHiddenViews = YES;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [cell addSubview:row];
 
     [NSLayoutConstraint activateConstraints:@[
         [icon.widthAnchor constraintEqualToConstant:13],
         [icon.heightAnchor constraintEqualToConstant:13],
 
-        [top.leadingAnchor constraintGreaterThanOrEqualToAnchor:cell.leadingAnchor constant:4],
-        [top.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-18],
-        cell.topCenterY,
-
-        [secondary.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:4],
-        [secondary.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-18],
-        [secondary.bottomAnchor constraintEqualToAnchor:cell.bottomAnchor constant:-4.5],
+        [row.leadingAnchor constraintGreaterThanOrEqualToAnchor:cell.leadingAnchor constant:4],
+        [row.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-16],
+        [row.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
     ]];
     return cell;
 }
@@ -1700,88 +1788,6 @@ draw_custom_agent_glyph(CGContextRef ctx, FootSwitcherIconKind kind, CGFloat cx,
         }
     }
 
-    /* 3. Cutout corner badge for active Program Status */
-    if (self.status != STATUS_NONE && self.status != STATUS_IDLE) {
-        const CGFloat bx = 24.5;
-        const CGFloat by = 5.0;
-        const CGFloat br = (self.status == STATUS_BLOCKED || self.status == STATUS_WORKING)
-            ? 4.4 : 4.75;
-        const CGFloat cutout_r = br + 1.45;
-
-        /* Punch true transparent ring out of the rounded-rect corner */
-        CGContextSaveGState(ctx);
-        CGContextSetBlendMode(ctx, kCGBlendModeClear);
-        CGContextFillEllipseInRect(ctx, CGRectMake(bx - cutout_r, by - cutout_r,
-                                                   cutout_r * 2.0, cutout_r * 2.0));
-        CGContextRestoreGState(ctx);
-
-        const CGRect b_rect = CGRectMake(bx - br, by - br, br * 2.0, br * 2.0);
-        CGContextSaveGState(ctx);
-        CGContextSetLineCap(ctx, kCGLineCapRound);
-        CGContextSetLineJoin(ctx, kCGLineJoinRound);
-
-        switch (self.status) {
-        case STATUS_BLOCKED:
-            [NSColor.systemOrangeColor setFill];
-            CGContextFillEllipseInRect(ctx, b_rect);
-            break;
-
-        case STATUS_ERROR:
-            [NSColor.systemRedColor setFill];
-            CGContextFillEllipseInRect(ctx, b_rect);
-            CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.98);
-            CGContextSetLineWidth(ctx, 1.35);
-            CGContextMoveToPoint(ctx, bx - 1.9, by - 1.9);
-            CGContextAddLineToPoint(ctx, bx + 1.9, by + 1.9);
-            CGContextMoveToPoint(ctx, bx + 1.9, by - 1.9);
-            CGContextAddLineToPoint(ctx, bx - 1.9, by + 1.9);
-            CGContextStrokePath(ctx);
-            break;
-
-        case STATUS_DONE:
-            [NSColor.systemGreenColor setFill];
-            CGContextFillEllipseInRect(ctx, b_rect);
-            CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.98);
-            CGContextSetLineWidth(ctx, 1.35);
-            CGContextMoveToPoint(ctx, bx - 2.2, by + 0.1);
-            CGContextAddLineToPoint(ctx, bx - 0.5, by + 1.8);
-            CGContextAddLineToPoint(ctx, bx + 2.3, by - 1.6);
-            CGContextStrokePath(ctx);
-            break;
-
-        case STATUS_WORKING: {
-            if (self.emphasized)
-                CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.28);
-            else if (dark)
-                CGContextSetRGBFillColor(ctx, 0.26, 0.28, 0.33, 0.96);
-            else
-                CGContextSetRGBFillColor(ctx, 0.44, 0.46, 0.52, 0.96);
-            CGContextFillEllipseInRect(ctx, b_rect);
-
-            const CGFloat arc_r = br - 1.75;
-            CGContextSetLineWidth(ctx, 1.35);
-            CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.28);
-            CGContextAddArc(ctx, bx, by, arc_r, 0, (CGFloat)(2.0 * M_PI), 0);
-            CGContextStrokePath(ctx);
-
-            CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, 0.95);
-            const CGFloat start = (CGFloat)(-M_PI_2);
-            const CGFloat frac = self.progress >= 0
-                ? MAX(0.08, MIN((CGFloat)self.progress / 100.0, 1.0)) : 0.65;
-            CGContextAddArc(ctx, bx, by, arc_r, start,
-                            start + (CGFloat)(2.0 * M_PI) * frac, 0);
-            CGContextStrokePath(ctx);
-            break;
-        }
-
-        case STATUS_IDLE:
-        case STATUS_NONE:
-        default:
-            break;
-        }
-        CGContextRestoreGState(ctx);
-    }
-
     CGContextEndTransparencyLayer(ctx);
 }
 
@@ -1860,6 +1866,7 @@ icon_cell(NSTableView *table)
     _picker.accessibilityTitle = @"Switch Terminal";
     _picker.fieldAccessibilityLabel = @"Filter terminals";
     _picker.placeholderString = @"Switch terminal…";
+    _picker.showsRowDividers = YES;
     return self;
 }
 
@@ -1875,7 +1882,7 @@ icon_cell(NSTableView *table)
     [table addTableColumn:mainCol];
 
     NSTableColumn *metaCol = [[NSTableColumn alloc] initWithIdentifier:@"meta"];
-    metaCol.width = metaCol.minWidth = metaCol.maxWidth = 144;
+    metaCol.width = metaCol.minWidth = metaCol.maxWidth = 186;
     metaCol.resizingMask = NSTableColumnNoResizing;
     [table addTableColumn:metaCol];
 
@@ -2314,11 +2321,11 @@ viewForTableColumn:(NSTableColumn *)column
 
     if ([column.identifier isEqualToString:@"main"]) {
         FootSwitcherCell *cell = two_line_cell(picker.table, @"main", NSTextAlignmentNatural);
-        cell.primary.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+        cell.primary.font = [NSFont systemFontOfSize:13.5 weight:NSFontWeightSemibold];
         cell.primary.textColor = NSColor.labelColor;
         cell.primary.stringValue = e.title;
 
-        cell.secondary.font = [NSFont systemFontOfSize:11.5];
+        cell.secondary.font = [NSFont systemFontOfSize:12.0];
         cell.secondary.textColor = NSColor.secondaryLabelColor;
         cell.secondary.stringValue = e.subtitle;
         [cell setHasSubtitle:e.subtitle.length > 0];
@@ -2345,8 +2352,9 @@ viewForTableColumn:(NSTableColumn *)column
     cell.keyLabel.stringValue = row_key;
     cell.keyLabel.hidden = row_key.length == 0;
 
+    cell.statusState = e.status;
+    cell.statusProgress = e.progress;
     cell.statusLabelText = e.statusLabel;
-    cell.statusColorValue = status_color(e.status);
     cell.isCurrentEntry = e.current;
     [cell updateAppearance];
 

@@ -550,9 +550,15 @@ switcher_inspect(NSString *query)
                 NSImageView *icon = [meta valueForKey:@"scopeIcon"];
                 if (icon != nil && !icon.hidden)
                     scope = icon.toolTip ?: @"icon";
-                NSTextField *sec = [meta valueForKey:@"secondary"];
-                if (sec != nil)
-                    status = sec.stringValue ?: @"";
+                if ([meta respondsToSelector:NSSelectorFromString(@"statusPill")]) {
+                    NSView *pill = [meta valueForKey:@"statusPill"];
+                    if (pill != nil && !pill.hidden &&
+                        [pill respondsToSelector:NSSelectorFromString(@"label")])
+                    {
+                        NSString *lbl = [pill valueForKey:@"label"];
+                        status = lbl != nil ? lbl.lowercaseString : @"";
+                    }
+                }
             }
         }
 
@@ -985,8 +991,9 @@ poll_action(void)
                 [order addObject:@(tab.windowNumber)];
 
                 NSView *label = tab.tab.accessoryView;
-                [labels addObject:[label isKindOfClass:[NSTextField class]]
-                    ? ((NSTextField *)label).stringValue : @""];
+                NSString *text = [label respondsToSelector:@selector(stringValue)]
+                    ? [(id)label stringValue] : @"";
+                [labels addObject:text ?: @""];
             }
 
             [windows addObject:@{

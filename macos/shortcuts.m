@@ -1,5 +1,7 @@
 #import "app.h"
 
+#import <QuartzCore/QuartzCore.h>
+
 #include <ctype.h>
 #include <string.h>
 
@@ -483,13 +485,31 @@ shown_key(NSString *key, NSEventModifierFlags mods)
     panel.delegate = self;
     self.panel = panel;
 
-    NSVisualEffectView *content = [[NSVisualEffectView alloc] init];
-    content.material = NSVisualEffectMaterialMenu;
-    content.state = NSVisualEffectStateActive;
-    content.wantsLayer = YES;
-    content.layer.cornerRadius = 12;
-    content.layer.masksToBounds = YES;
-    panel.contentView = content;
+    NSView *content = nil;
+#if defined(__MAC_26_0)
+    if (@available(macOS 26.0, *)) {
+        NSGlassEffectView *glass = [[NSGlassEffectView alloc] init];
+        glass.style = NSGlassEffectViewStyleRegular;
+        glass.cornerRadius = 22.0;
+        content = [[NSView alloc] init];
+        glass.contentView = content;
+        panel.contentView = glass;
+    } else
+#endif
+    {
+        NSVisualEffectView *ve = [[NSVisualEffectView alloc] init];
+        ve.material = NSVisualEffectMaterialMenu;
+        ve.state = NSVisualEffectStateActive;
+        ve.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+        ve.wantsLayer = YES;
+        ve.layer.cornerRadius = 18.0;
+        ve.layer.cornerCurve = kCACornerCurveContinuous;
+        ve.layer.masksToBounds = YES;
+        ve.layer.borderWidth = 0.5;
+        ve.layer.borderColor = [NSColor.labelColor colorWithAlphaComponent:0.14].CGColor;
+        content = ve;
+        panel.contentView = ve;
+    }
 
     NSTextField *title = [NSTextField labelWithString:@""];
     title.font = [NSFont systemFontOfSize:18];

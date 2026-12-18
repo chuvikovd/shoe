@@ -266,3 +266,163 @@ status_changed(struct terminal *term, bool quiet)
 
     status_view_update();
 }
+
+static BOOL
+appearance_is_dark(NSAppearance *appearance)
+{
+    NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames:@[
+        NSAppearanceNameDarkAqua, NSAppearanceNameAqua]];
+    return [match isEqualToString:NSAppearanceNameDarkAqua];
+}
+
+NSColor *
+status_accent_color(int state)
+{
+    switch ((enum status_state)state) {
+    case STATUS_DONE: {
+        static NSColor *c;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            c = [NSColor colorWithName:@"shoeStatusDone" dynamicProvider:^NSColor *(NSAppearance *a) {
+                return appearance_is_dark(a)
+                    ? [NSColor colorWithSRGBRed:0.56 green:0.74 blue:0.62 alpha:1.0]
+                    : [NSColor colorWithSRGBRed:0.24 green:0.46 blue:0.32 alpha:1.0];
+            }];
+        });
+        return c;
+    }
+    case STATUS_BLOCKED: {
+        static NSColor *c;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            c = [NSColor colorWithName:@"shoeStatusBlocked" dynamicProvider:^NSColor *(NSAppearance *a) {
+                return appearance_is_dark(a)
+                    ? [NSColor colorWithSRGBRed:0.84 green:0.72 blue:0.50 alpha:1.0]
+                    : [NSColor colorWithSRGBRed:0.56 green:0.42 blue:0.16 alpha:1.0];
+            }];
+        });
+        return c;
+    }
+    case STATUS_ERROR: {
+        static NSColor *c;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            c = [NSColor colorWithName:@"shoeStatusError" dynamicProvider:^NSColor *(NSAppearance *a) {
+                return appearance_is_dark(a)
+                    ? [NSColor colorWithSRGBRed:0.84 green:0.56 blue:0.56 alpha:1.0]
+                    : [NSColor colorWithSRGBRed:0.58 green:0.26 blue:0.26 alpha:1.0];
+            }];
+        });
+        return c;
+    }
+    case STATUS_WORKING:
+    case STATUS_IDLE:
+    case STATUS_NONE:
+    default:
+        return nil;
+    }
+}
+
+void
+status_draw_badge(CGContextRef ctx, CGRect rect, int state, int progress,
+                  BOOL dark, BOOL flipped, BOOL monochrome)
+{
+    (void)dark;
+    const CGFloat s = MIN(CGRectGetWidth(rect), CGRectGetHeight(rect));
+    if (s <= 0)
+        return;
+
+    const CGFloat cx = CGRectGetMidX(rect);
+    const CGFloat cy = CGRectGetMidY(rect);
+    const CGFloat ydir = flipped ? 1.0 : -1.0;
+
+    CGContextSaveGState(ctx);
+    CGContextSetLineCap(ctx, kCGLineCapRound);
+    CGContextSetLineJoin(ctx, kCGLineJoinRound);
+
+    /* Open, distinct micro-glyphs (no filled circles that mimic macOS traffic lights,
+     * and an exclamation mark instead of an '×' so errors never look like a close button). */
+    switch ((enum status_state)state) {
+    case STATUS_DONE: {
+        NSColor *ink = monochrome
+            ? [NSColor.labelColor colorWithAlphaComponent:0.60]
+            : status_accent_color(STATUS_DONE);
+        [ink setStroke];
+        CGContextSetLineWidth(ctx, MAX(1.5, s * 0.165));
+        CGContextMoveToPoint(ctx, cx - s * 0.34, cy + ydir * (s * 0.02));
+        CGContextAddLineToPoint(ctx, cx - s * 0.08, cy + ydir * (s * 0.28));
+        CGContextAddLineToPoint(ctx, cx + s * 0.36, cy - ydir * (s * 0.24));
+        CGContextStrokePath(ctx);
+        break;
+    }
+
+    case STATUS_ERROR: {
+        NSColor *ink = monochrome
+            ? [NSColor.labelColor colorWithAlphaComponent:0.86]
+            : status_accent_color(STATUS_ERROR);
+        const CGFloat lw = MAX(1.3, s * 0.13);
+        [ink setStroke];
+        [ink setFill];
+        CGContextSetLineWidth(ctx, lw);
+
+        /* Compact rounded outline triangle + exclamation */
+        const CGFloat topY = cy - ydir * (s * 0.36);
+        const CGFloat botY = cy + ydir * (s * 0.34);
+        const CGFloat halfW = s * 0.40;
+        CGContextMoveToPoint(ctx, cx, topY);
+        CGContextAddLineToPoint(ctx, cx + halfW, botY);
+        CGContextAddLineToPoint(ctx, cx - halfW, botY);
+        CGContextClosePath(ctx);
+        CGContextStrokePath(ctx);
+
+        CGContextSetLineWidth(ctx, MAX(1.2, s * 0.12));
+        CGContextMoveToPoint(ctx, cx, cy - ydir * (s * 0.12));
+        CGContextAddLineToPoint(ctx, cx, cy + ydir * (s * 0.06));
+        CGContextStrokePath(ctx);
+
+        const CGFloat dr = MAX(0.75, s * 0.075);
+        const CGFloat dotY = cy + ydir * (s * 0.20);
+        CGContextFillEllipseInRect(ctx, CGRectMake(cx - dr, dotY - dr, dr * 2.0, dr * 2.0));
+        break;
+    }
+
+    case STATUS_BLOCKED: {
+        NSColor *ink = monochrome
+            ? [NSColor.labelColor colorWithAlphaComponent:0.82]
+            : status_accent_color(STATUS_BLOCKED);
+        const CGFloat r = s * 0.22;  /* Quiet ~5pt dot, clearly smaller than traffic lights */
+        [ink setFill];
+        CGContextFillEllipseInRect(ctx, CGRectMake(cx - r, cy - r, r * 2.0, r * 2.0));
+        break;
+    }
+
+    case STATUS_WORKING: {
+        const CGFloat lw = MAX(1.25, s * 0.135);
+        const CGFloat r = s * 0.38 - lw * 0.5;
+        CGContextSetLineWidth(ctx, lw);
+        [[NSColor.labelColor colorWithAlphaComponent:0.20] setStroke];
+        CGContextAddArc(ctx, cx, cy, r, 0, (CGFloat)(2.0 * M_PI), 0);
+        CGContextStrokePath(ctx);
+
+        [[NSColor.labelColor colorWithAlphaComponent:0.74] setStroke];
+        const CGFloat frac = progress >= 0
+            ? MAX(0.08, MIN((CGFloat)progress / 100.0, 1.0)) : 0.62;
+        if (flipped) {
+            const CGFloat start = (CGFloat)(-M_PI_2);
+            CGContextAddArc(ctx, cx, cy, r, start, start + (CGFloat)(2.0 * M_PI) * frac, 0);
+        } else {
+            const CGFloat start = (CGFloat)(M_PI_2);
+            CGContextAddArc(ctx, cx, cy, r, start, start - (CGFloat)(2.0 * M_PI) * frac, 1);
+        }
+        CGContextStrokePath(ctx);
+        break;
+    }
+
+    case STATUS_IDLE:
+    case STATUS_NONE:
+    default:
+        break;
+    }
+
+    CGContextRestoreGState(ctx);
+}

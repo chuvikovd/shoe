@@ -135,12 +135,150 @@ make_title_label(void)
     return label;
 }
 
-/* Tab accessory label: speaks plain-language status to VoiceOver instead of geometric glyphs */
-@interface FootTabLabel : NSTextField
-@property (nonatomic, copy) NSString *spokenValue;
+/* Crisp vector status badge for a tab (no raw Unicode glyphs, no idle animation) */
+@interface FootTabStatusBadge : NSView
+@property (nonatomic) enum status_state status;
+@property (nonatomic) int progress;
 @end
 
-@implementation FootTabLabel
+@implementation FootTabStatusBadge
+
+- (BOOL)isFlipped
+{
+    return YES;
+}
+
+- (NSSize)intrinsicContentSize
+{
+    return NSMakeSize(12.0, 12.0);
+}
+
+- (void)drawRect:(NSRect)dirtyRect
+{
+    if (self.status == STATUS_NONE || self.status == STATUS_IDLE)
+        return;
+
+    CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+    if (ctx == nil)
+        return;
+
+    NSAppearanceName match = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[
+        NSAppearanceNameDarkAqua, NSAppearanceNameAqua]];
+    const BOOL dark = [match isEqualToString:NSAppearanceNameDarkAqua];
+    status_draw_badge(ctx, NSRectToCGRect(self.bounds), self.status, self.progress, dark, YES, YES);
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self setNeedsDisplay:YES];
+}
+
+@end
+
+/* Tab accessory view: vector status badge + shortcut label; speaks plain-language status */
+@interface FootTabLabel : NSView
+@property (nonatomic, copy) NSString *spokenValue;
+@property (nonatomic, copy) NSString *stringValue;
+@property (nonatomic, readonly) FootTabStatusBadge *badge;
+@property (nonatomic, readonly) NSTextField *keyLabel;
+- (void)updateWithStatus:(enum status_state)status
+                progress:(int)progress
+                    text:(NSString *)text
+                   color:(NSColor *)color;
+@end
+
+@implementation FootTabLabel {
+    NSStackView *_stack;
+    BOOL _hasBadge;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame
+{
+    self = [super initWithFrame:frame];
+    if (self == nil)
+        return nil;
+
+    self.accessibilityElement = YES;
+    self.accessibilityRole = NSAccessibilityStaticTextRole;
+
+    _badge = [[FootTabStatusBadge alloc] initWithFrame:NSMakeRect(0, 0, 12, 12)];
+    _badge.hidden = YES;
+    [_badge setAccessibilityElement:NO];
+    [_badge setContentHuggingPriority:NSLayoutPriorityRequired
+                        forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [_badge setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                     forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    _keyLabel = [NSTextField labelWithString:@""];
+    _keyLabel.font = [NSFont monospacedDigitSystemFontOfSize:NSFont.smallSystemFontSize
+                                                      weight:NSFontWeightRegular];
+    [_keyLabel setAccessibilityElement:NO];
+    [_keyLabel setContentHuggingPriority:NSLayoutPriorityRequired
+                           forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [_keyLabel setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                        forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    _stack = [NSStackView stackViewWithViews:@[_badge, _keyLabel]];
+    _stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    _stack.alignment = NSLayoutAttributeCenterY;
+    _stack.spacing = 5.0;
+    _stack.detachesHiddenViews = YES;
+    _stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_stack];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_badge.widthAnchor constraintEqualToConstant:12.0],
+        [_badge.heightAnchor constraintEqualToConstant:12.0],
+        [_stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [_stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [_stack.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [self.heightAnchor constraintGreaterThanOrEqualToConstant:14.0],
+    ]];
+
+    _stringValue = @"";
+    return self;
+}
+
+- (NSSize)intrinsicContentSize
+{
+    const NSSize keySz = _keyLabel.hidden ? NSZeroSize : _keyLabel.intrinsicContentSize;
+    CGFloat w = keySz.width;
+    if (_hasBadge)
+        w += 12.0 + (keySz.width > 0 ? 5.0 : 0.0);
+    return NSMakeSize(ceil(w), ceil(MAX(14.0, keySz.height)));
+}
+
+- (void)updateWithStatus:(enum status_state)status
+                progress:(int)progress
+                    text:(NSString *)text
+                   color:(NSColor *)color
+{
+    const BOOL showBadge = (status != STATUS_NONE && status != STATUS_IDLE);
+    const BOOL badgeChanged = (_hasBadge != showBadge || _badge.status != status ||
+                               _badge.progress != progress);
+    _hasBadge = showBadge;
+    _badge.status = status;
+    _badge.progress = progress;
+    _badge.hidden = !showBadge;
+    if (badgeChanged)
+        [_badge setNeedsDisplay:YES];
+
+    NSString *safeText = text != nil ? text : @"";
+    const BOOL showKey = safeText.length > 0;
+    const BOOL textChanged = (_keyLabel.hidden == showKey ||
+                              ![_keyLabel.stringValue isEqualToString:safeText]);
+    _keyLabel.stringValue = safeText;
+    _keyLabel.hidden = !showKey;
+    _keyLabel.textColor = color;
+
+    if (badgeChanged || textChanged) {
+        [self invalidateIntrinsicContentSize];
+        NSSize sz = self.intrinsicContentSize;
+        if (!NSEqualSizes(self.frame.size, sz))
+            [self setFrameSize:sz];
+    }
+}
 
 - (id)accessibilityValue
 {
@@ -149,16 +287,76 @@ make_title_label(void)
 
 @end
 
-/* Quiet titlebar button for Switch Terminal (fixed size + subtle corner status dot) */
+/*
+ * Titlebar button for Switch Terminal.
+ * Idle: quiet monochrome SF Symbol. When terminals wait/finish/fail: expands
+ * into Apple's macOS 26/27 compact glass capsule with an accent-tinted icon,
+ * subtle tinted hairline border, and tabular count (e.g. [stack  4]).
+ */
 @interface FootSwitcherButton : NSButton
 @property (nonatomic) BOOL hovered;
-@property (nonatomic) NSColor *dotColor;
+@property (nonatomic) NSUInteger badgeCount;
 @property (nonatomic) NSColor *cutoutColor;
+- (CGFloat)preferredWidth;
 @end
 
 @implementation FootSwitcherButton {
     NSTrackingArea *_tracking;
-    CALayer *_dot;
+    NSImageView *_iconView;
+    NSTextField *_countLabel;
+    NSStackView *_stack;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame
+{
+    self = [super initWithFrame:frame];
+    if (self == nil)
+        return nil;
+
+    self.title = @"";
+    self.bordered = NO;
+    self.wantsLayer = YES;
+    self.layer.cornerRadius = 11.0;
+    self.layer.masksToBounds = YES;
+    self.refusesFirstResponder = YES;
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+
+    NSImage *img = [NSImage imageWithSystemSymbolName:@"square.stack"
+                             accessibilityDescription:nil];
+    NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration
+        configurationWithPointSize:12.0 weight:NSFontWeightMedium];
+    NSImage *configured = [img imageWithSymbolConfiguration:cfg];
+
+    _iconView = [[NSImageView alloc] init];
+    _iconView.image = configured != nil ? configured : img;
+    _iconView.imageScaling = NSImageScaleProportionallyDown;
+    [_iconView setAccessibilityElement:NO];
+
+    _countLabel = [NSTextField labelWithString:@""];
+    _countLabel.font = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightSemibold];
+    _countLabel.hidden = YES;
+    [_countLabel setAccessibilityElement:NO];
+
+    _stack = [NSStackView stackViewWithViews:@[_iconView, _countLabel]];
+    _stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    _stack.alignment = NSLayoutAttributeCenterY;
+    _stack.spacing = 4.5;
+    _stack.detachesHiddenViews = YES;
+    _stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_stack];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_stack.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+        [_stack.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+    ]];
+    return self;
+}
+
+- (CGFloat)preferredWidth
+{
+    if (self.badgeCount == 0)
+        return 26.0;
+    return self.badgeCount >= 10 ? 50.0 : 44.0;
 }
 
 - (void)updateTrackingAreas
@@ -175,14 +373,6 @@ make_title_label(void)
     [self addTrackingArea:_tracking];
 }
 
-- (void)layout
-{
-    [super layout];
-    if (_dot != nil)
-        _dot.frame = [self backingAlignedRect:NSMakeRect(NSWidth(self.bounds) - 9.0, 2.0, 7.0, 7.0)
-                                      options:NSAlignAllEdgesNearest];
-}
-
 - (void)viewDidChangeEffectiveAppearance
 {
     [super viewDidChangeEffectiveAppearance];
@@ -192,40 +382,44 @@ make_title_label(void)
 - (void)viewDidChangeBackingProperties
 {
     [super viewDidChangeBackingProperties];
-    self.needsLayout = YES;
     [self refreshAppearance];
 }
 
 - (void)refreshAppearance
 {
     [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
-        self.layer.backgroundColor = self.hovered
-            ? [NSColor.labelColor colorWithAlphaComponent:0.09].CGColor
-            : NSColor.clearColor.CGColor;
-        self.contentTintColor = self.hovered ? NSColor.labelColor : NSColor.secondaryLabelColor;
+        NSAppearanceName match = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[
+            NSAppearanceNameDarkAqua, NSAppearanceNameAqua]];
+        const BOOL dark = [match isEqualToString:NSAppearanceNameDarkAqua];
+        const BOOL active = (self.badgeCount > 0);
 
-        if (self.dotColor != nil) {
-            if (_dot == nil) {
-                _dot = [CALayer layer];
-                _dot.borderWidth = 1.25;
-                _dot.zPosition = 10;
-                [self.layer addSublayer:_dot];
-            }
-            const NSRect r = [self backingAlignedRect:NSMakeRect(NSWidth(self.bounds) - 9.0, 2.0, 7.0, 7.0)
-                                              options:NSAlignAllEdgesNearest];
-            _dot.frame = r;
-            _dot.cornerRadius = NSHeight(r) / 2.0;
-            const CGFloat native = self.window.backingScaleFactor > 0
-                ? self.window.backingScaleFactor : 2.0;
-            _dot.contentsScale = app_backing_scale(native);
-            _dot.backgroundColor = self.dotColor.CGColor;
-            _dot.borderColor = (self.cutoutColor != nil
-                                ? self.cutoutColor : NSColor.windowBackgroundColor).CGColor;
-            _dot.hidden = NO;
-        } else if (_dot != nil) {
-            _dot.hidden = YES;
+        if (active) {
+            NSColor *accent = NSColor.controlAccentColor;
+            self.layer.backgroundColor = (dark
+                ? [NSColor colorWithSRGBRed:0.03 green:0.04 blue:0.06 alpha:self.hovered ? 0.68 : 0.80]
+                : [NSColor.whiteColor colorWithAlphaComponent:self.hovered ? 0.94 : 0.82]).CGColor;
+            self.layer.borderWidth = 1.0;
+            self.layer.borderColor = [accent colorWithAlphaComponent:dark ? (self.hovered ? 0.65 : 0.45) : 0.40].CGColor;
+            _iconView.contentTintColor = accent;
+            _countLabel.stringValue = [NSString stringWithFormat:@"%lu", (unsigned long)self.badgeCount];
+            _countLabel.textColor = NSColor.labelColor;
+            _countLabel.hidden = NO;
+        } else {
+            self.layer.backgroundColor = self.hovered
+                ? [NSColor.labelColor colorWithAlphaComponent:0.09].CGColor
+                : NSColor.clearColor.CGColor;
+            self.layer.borderWidth = 0.0;
+            self.layer.borderColor = NSColor.clearColor.CGColor;
+            _iconView.contentTintColor = self.hovered ? NSColor.labelColor : NSColor.secondaryLabelColor;
+            _countLabel.stringValue = @"";
+            _countLabel.hidden = YES;
         }
     }];
+}
+
+- (NSView *)hitTest:(NSPoint)point
+{
+    return NSPointInRect(point, self.frame) ? self : nil;
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event
@@ -294,6 +488,7 @@ make_title_label(void)
     NSUInteger _waitingCount;
     NSString *_waitingDetail;
     FootSwitcherButton *_waitingButton;
+    NSLayoutConstraint *_waitingWidth;
     NSTitlebarAccessoryViewController *_waitingAccessory;
     BOOL _waitingReady;
 }
@@ -310,8 +505,7 @@ make_title_label(void)
     if (self == nil)
         return nil;
 
-    _shortcut = [FootTabLabel labelWithString:@""];
-    _shortcut.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    _shortcut = [[FootTabLabel alloc] initWithFrame:NSZeroRect];
     [_shortcut setContentCompressionResistancePriority:NSLayoutPriorityWindowSizeStayPut
                                         forOrientation:NSLayoutConstraintOrientationHorizontal];
     self.tab.accessoryView = _shortcut;
@@ -366,25 +560,23 @@ make_title_label(void)
     NSColor *color = self.isKeyWindow ? NSColor.labelColor : NSColor.secondaryLabelColor;
 
     /* The status, before it (tabs only: a window alone has no place for it) */
+    enum status_state shown_status = STATUS_NONE;
     NSString *sign = nil;
     NSString *sign_label = nil;
-    NSColor *sign_color = color;
     if (tabs.count > 1) {
+        shown_status = _status;
         switch (_status) {
         case STATUS_BLOCKED:
             sign = @"●";
             sign_label = @"Waiting for input";
-            sign_color = NSColor.systemOrangeColor;
             break;
         case STATUS_ERROR:
             sign = @"✕";
             sign_label = @"Error";
-            sign_color = NSColor.systemRedColor;
             break;
         case STATUS_DONE:
             sign = @"✓";
             sign_label = @"Done";
-            sign_color = NSColor.systemGreenColor;
             break;
         case STATUS_WORKING:
             sign = _progress < 0 ? @"◌" : _progress < 25 ? @"○" : _progress < 50 ? @"◔"
@@ -398,20 +590,10 @@ make_title_label(void)
         }
     }
 
-    NSMutableAttributedString *label = [[NSMutableAttributedString alloc] init];
-    NSFont *font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-    if (sign != nil) {
-        [label appendAttributedString:[[NSAttributedString alloc]
-            initWithString:text.length > 0 ? [sign stringByAppendingString:@" "] : sign
-                attributes:@{NSForegroundColorAttributeName: sign_color,
-                             NSFontAttributeName: font}]];
-    }
-    [label appendAttributedString:[[NSAttributedString alloc]
-        initWithString:text
-            attributes:@{NSForegroundColorAttributeName: color, NSFontAttributeName: font}]];
-
-    if (![_shortcut.attributedStringValue isEqualToAttributedString:label])
-        _shortcut.attributedStringValue = label;
+    [_shortcut updateWithStatus:shown_status progress:_progress text:text color:color];
+    _shortcut.stringValue = sign != nil
+        ? (text.length > 0 ? [NSString stringWithFormat:@"%@ %@", sign, text] : sign)
+        : text;
 
     /* Readable spoken value so VoiceOver does not read raw geometric shapes */
     NSMutableArray<NSString *> *ax = [NSMutableArray array];
@@ -825,7 +1007,8 @@ make_title_label(void)
 
 - (CGFloat)tabBarLeftOffset
 {
-    return WINDOW_BUTTONS_WIDTH + 14 + SWITCHER_BUTTON_WIDTH + 2;
+    const CGFloat w = _waitingButton != nil ? [_waitingButton preferredWidth] : SWITCHER_BUTTON_WIDTH;
+    return WINDOW_BUTTONS_WIDTH + 14 + w + 6;
 }
 
 /*
@@ -974,36 +1157,15 @@ make_title_label(void)
 - (void)updateWaitingIndicator
 {
     if (_waitingButton == nil) {
-        FootSwitcherButton *btn = [[FootSwitcherButton alloc] init];
-        btn.title = @"";
+        FootSwitcherButton *btn = [[FootSwitcherButton alloc] initWithFrame:NSZeroRect];
         btn.target = self;
         btn.action = @selector(waitingButtonPressed:);
-        btn.bordered = NO;
-        btn.wantsLayer = YES;
-        btn.layer.cornerRadius = 11;
-        btn.layer.masksToBounds = YES;
-        btn.refusesFirstResponder = YES;
-        btn.translatesAutoresizingMaskIntoConstraints = NO;
-
-        NSImage *img = [NSImage imageWithSystemSymbolName:@"square.stack"
-                                 accessibilityDescription:@"Switch Terminal"];
-        NSImageSymbolConfiguration *cfg =
-            [NSImageSymbolConfiguration configurationWithPointSize:12.5 weight:NSFontWeightMedium];
-        btn.image = [img imageWithSymbolConfiguration:cfg];
-        btn.imagePosition = NSImageOnly;
         _waitingButton = btn;
     }
 
     const BOOL waiting = _waitingCount > 0 && _waitingState != STATUS_NONE;
+    _waitingButton.badgeCount = waiting ? _waitingCount : 0;
     if (waiting) {
-        NSColor *color = NSColor.systemOrangeColor;
-        switch (_waitingState) {
-        case STATUS_BLOCKED: color = NSColor.systemOrangeColor; break;
-        case STATUS_ERROR:   color = NSColor.systemRedColor; break;
-        case STATUS_DONE:    color = NSColor.systemGreenColor; break;
-        default: break;
-        }
-        _waitingButton.dotColor = color;
         _waitingButton.toolTip = _waitingDetail.length > 0
             ? [NSString stringWithFormat:@"Switch Terminal (⌘P) · %@", _waitingDetail]
             : @"Switch Terminal (⌘P)";
@@ -1012,7 +1174,6 @@ make_title_label(void)
             : @"Switch Terminal";
         _waitingButton.accessibilityHelp = @"⌘P";
     } else {
-        _waitingButton.dotColor = nil;
         _waitingButton.toolTip = @"Switch Terminal (⌘P)";
         _waitingButton.accessibilityLabel = @"Switch Terminal";
         _waitingButton.accessibilityHelp = @"⌘P";
@@ -1021,6 +1182,7 @@ make_title_label(void)
     _waitingButton.cutoutColor = _titlebarColor;
     [_waitingButton refreshAppearance];
 
+    const CGFloat btnW = [_waitingButton preferredWidth];
     if (_titlebarTabs) {
         NSView *titlebar = [self titlebarView];
         if (titlebar == nil)
@@ -1029,25 +1191,31 @@ make_title_label(void)
         if (_waitingButton.superview != titlebar) {
             [_waitingButton removeFromSuperview];
             [titlebar addSubview:_waitingButton];
+            _waitingWidth = [_waitingButton.widthAnchor constraintEqualToConstant:btnW];
             [NSLayoutConstraint activateConstraints:@[
                 [_waitingButton.leftAnchor constraintEqualToAnchor:titlebar.leftAnchor
                                                           constant:WINDOW_BUTTONS_WIDTH + 14],
                 [_waitingButton.centerYAnchor constraintEqualToAnchor:titlebar.centerYAnchor],
-                [_waitingButton.widthAnchor constraintEqualToConstant:SWITCHER_BUTTON_WIDTH],
+                _waitingWidth,
                 [_waitingButton.heightAnchor constraintEqualToConstant:22],
             ]];
+        } else if (_waitingWidth != nil) {
+            _waitingWidth.constant = btnW;
         }
+        if (_tabBarLeft != nil)
+            _tabBarLeft.constant = [self tabBarLeftOffset];
         _waitingButton.hidden = NO;
     } else {
         if (_waitingAccessory == nil) {
-            NSView *wrap = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, SWITCHER_BUTTON_WIDTH + 12, 28)];
+            NSView *wrap = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, btnW + 12, 28)];
             [_waitingButton removeFromSuperview];
             [wrap addSubview:_waitingButton];
+            _waitingWidth = [_waitingButton.widthAnchor constraintEqualToConstant:btnW];
             [NSLayoutConstraint activateConstraints:@[
                 [_waitingButton.centerYAnchor constraintEqualToAnchor:wrap.centerYAnchor],
                 [_waitingButton.leadingAnchor constraintEqualToAnchor:wrap.leadingAnchor constant:4],
                 [_waitingButton.trailingAnchor constraintEqualToAnchor:wrap.trailingAnchor constant:-8],
-                [_waitingButton.widthAnchor constraintEqualToConstant:SWITCHER_BUTTON_WIDTH],
+                _waitingWidth,
                 [_waitingButton.heightAnchor constraintEqualToConstant:22],
             ]];
 
@@ -1056,6 +1224,8 @@ make_title_label(void)
             acc.layoutAttribute = NSLayoutAttributeRight;
             _waitingAccessory = acc;
             [self addTitlebarAccessoryViewController:acc];
+        } else if (_waitingWidth != nil) {
+            _waitingWidth.constant = btnW;
         }
         _waitingButton.hidden = NO;
     }

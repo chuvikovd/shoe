@@ -30,6 +30,7 @@ typedef NS_ENUM(NSInteger, FootPickerSplitPos) {
 @interface FootPickerRowView : NSTableRowView
 @property (nonatomic) FootPickerSplitPos splitPos;
 @property (nonatomic) BOOL separator;
+@property (nonatomic) BOOL showDivider;
 @end
 
 @class FootPicker;
@@ -70,6 +71,7 @@ typedef NS_ENUM(NSInteger, FootPickerSplitPos) {
 @property (nonatomic, copy) NSString *accessibilityTitle;
 @property (nonatomic, copy) NSString *fieldAccessibilityLabel;
 @property (nonatomic, copy) NSString *placeholderString;
+@property (nonatomic) BOOL showsRowDividers;
 
 /* Pre-create the offscreen panel and view hierarchy so first open is instant */
 - (void)warmUp;

@@ -37,6 +37,13 @@ void app_reload_config(void);
 /* foot > Set Up foot for Agents… (agents.m): their skill for foot @; says what it did */
 void agents_set_up(void);
 
+/* about.m: Shoe > About Shoe */
+void about_show(void);
+
+/* onboarding.m: Shoe > Welcome to Shoe… (and first-run check) */
+void onboarding_show(void);
+void onboarding_maybe_show(void);
+
 /* macos-quake-hotkey is another one now (the configuration was reloaded) */
 void app_set_quake_hotkey(uint32_t sym, unsigned mods);
 
@@ -52,6 +59,10 @@ void notifications_init(void);
 /* themes.m: View > Theme */
 NSMenuItem *themes_menu_item(void);
 void themes_warmup(void);
+BOOL themes_apply_name(NSString *name);
+BOOL themes_set_appearance_mode(NSString *mode);
+NSString *themes_current_name(void);
+NSDictionary<NSString *, NSString *> *themes_read_colors(NSString *name);
 
 /*
  * settings.m: foot > Settings: options of foot.ini, to choose from. An
@@ -93,6 +104,7 @@ void settings_set_font_size(const struct terminal *term);
 
 /* updates.m: foot > Check for Updates… (nil without Sparkle.framework) */
 NSMenuItem *updates_menu_item(void);
+void updates_maybe_preview(void);
 
 /*
  * A new window, or tab, on another machine ('host', as for ssh; nil:
@@ -364,6 +376,11 @@ void tabs_window_set_waiting(NSWindow *window, int state, NSUInteger count, NSSt
  */
 void status_view_focused(struct wl_window *win);
 void status_view_update(void);
+
+/* Shared refined status visuals (tabs.m, switcher.m) */
+NSColor *status_accent_color(int state);
+void status_draw_badge(CGContextRef ctx, CGRect rect, int state, int progress,
+                       BOOL dark, BOOL flipped, BOOL monochrome);
 
 /*
  * Window > Show Next Waiting Terminal: the next one after the terminal
