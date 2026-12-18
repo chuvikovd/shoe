@@ -326,6 +326,7 @@ relaunch_when_gone(pid_t *shell)
     /* Shared Alcove-inspired modal window */
     FootModalPanel *_panel;
     FootAmbientBackdrop *_backdrop;
+    FootModalCloseButton *_closeBtn;
     FootModalPillButton *_versionPill;
     NSTextField *_titleLabel;
     NSTextField *_detailLabel;
@@ -387,7 +388,7 @@ relaunch_when_gone(pid_t *shell)
     if (_panel != nil)
         return;
 
-    _panel = [[FootModalPanel alloc] initWithWidth:380.0];
+    _panel = [[FootModalPanel alloc] initWithWidth:360.0];
     _panel.accessibilityTitle = @"Software Update";
     __weak FootUpdates *weakSelf = self;
     _panel.onCancel = ^{
@@ -400,7 +401,7 @@ relaunch_when_gone(pid_t *shell)
     _backdrop.translatesAutoresizingMaskIntoConstraints = NO;
     [surface addSubview:_backdrop];
 
-    NSImageView *icon = modal_icon_view(80.0);
+    NSImageView *icon = modal_icon_view(84.0);
 
     _versionPill = [FootModalPillButton pillWithTitle:@""
                                                target:self
@@ -411,19 +412,19 @@ relaunch_when_gone(pid_t *shell)
 
     _titleLabel = [NSTextField labelWithString:@""];
     _titleLabel.alignment = NSTextAlignmentCenter;
-    _titleLabel.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightSemibold];
+    _titleLabel.font = [NSFont systemFontOfSize:20.0 weight:NSFontWeightSemibold];
     _titleLabel.textColor = NSColor.labelColor;
     _titleLabel.maximumNumberOfLines = 2;
     _titleLabel.lineBreakMode = NSLineBreakByWordWrapping;
-    _titleLabel.preferredMaxLayoutWidth = 324.0;
+    _titleLabel.preferredMaxLayoutWidth = 312.0;
     _titleLabel.hidden = YES;
 
     _detailLabel = [NSTextField wrappingLabelWithString:@""];
     _detailLabel.alignment = NSTextAlignmentCenter;
-    _detailLabel.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightRegular];
+    _detailLabel.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightRegular];
     _detailLabel.textColor = NSColor.secondaryLabelColor;
     _detailLabel.selectable = NO;
-    _detailLabel.preferredMaxLayoutWidth = 324.0;
+    _detailLabel.preferredMaxLayoutWidth = 312.0;
     _detailLabel.hidden = YES;
 
     _notesCard = [[FootModalCardView alloc] initWithFrame:NSZeroRect];
@@ -441,7 +442,7 @@ relaunch_when_gone(pid_t *shell)
     _notesLabel.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightRegular];
     _notesLabel.textColor = NSColor.secondaryLabelColor;
     _notesLabel.selectable = NO;
-    _notesLabel.preferredMaxLayoutWidth = 304.0;
+    _notesLabel.preferredMaxLayoutWidth = 288.0;
     scroll.documentView = _notesLabel;
     [_notesCard addSubview:scroll];
 
@@ -459,14 +460,15 @@ relaunch_when_gone(pid_t *shell)
     _progressBar.hidden = YES;
 
     _bodyStack = [NSStackView stackViewWithViews:@[
-        icon, _versionPill, _titleLabel, _detailLabel, _notesCard, _progressBar]];
+        icon, _titleLabel, _versionPill, _detailLabel, _notesCard, _progressBar]];
     _bodyStack.orientation = NSUserInterfaceLayoutOrientationVertical;
     _bodyStack.alignment = NSLayoutAttributeCenterX;
-    _bodyStack.spacing = 10.0;
+    _bodyStack.spacing = 12.0;
     _bodyStack.detachesHiddenViews = YES;
     _bodyStack.translatesAutoresizingMaskIntoConstraints = NO;
-    [_bodyStack setCustomSpacing:16.0 afterView:icon];
-    [_bodyStack setCustomSpacing:14.0 afterView:_versionPill];
+    [_bodyStack setCustomSpacing:12.0 afterView:icon];
+    [_bodyStack setCustomSpacing:10.0 afterView:_titleLabel];
+    [_bodyStack setCustomSpacing:12.0 afterView:_versionPill];
     [_bodyStack setCustomSpacing:14.0 afterView:_detailLabel];
     [surface addSubview:_bodyStack];
 
@@ -501,24 +503,30 @@ relaunch_when_gone(pid_t *shell)
     _footerStack.translatesAutoresizingMaskIntoConstraints = NO;
     [surface addSubview:_footerStack];
 
+    _closeBtn = [FootModalCloseButton closeButtonWithTarget:self action:@selector(handleClose:)];
+    [surface addSubview:_closeBtn];
+
     [NSLayoutConstraint activateConstraints:@[
         [_backdrop.topAnchor constraintEqualToAnchor:surface.topAnchor],
         [_backdrop.leadingAnchor constraintEqualToAnchor:surface.leadingAnchor],
         [_backdrop.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor],
         [_backdrop.bottomAnchor constraintEqualToAnchor:_divider.topAnchor],
 
-        [_bodyStack.topAnchor constraintEqualToAnchor:surface.topAnchor constant:34.0],
+        [_closeBtn.topAnchor constraintEqualToAnchor:surface.topAnchor constant:12.0],
+        [_closeBtn.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor constant:-12.0],
+
+        [_bodyStack.topAnchor constraintEqualToAnchor:surface.topAnchor constant:32.0],
         [_bodyStack.leadingAnchor constraintEqualToAnchor:surface.leadingAnchor constant:24.0],
         [_bodyStack.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor constant:-24.0],
         [_notesCard.widthAnchor constraintEqualToAnchor:_bodyStack.widthAnchor],
         [_progressBar.widthAnchor constraintEqualToAnchor:_bodyStack.widthAnchor constant:-32.0],
 
-        [_divider.topAnchor constraintEqualToAnchor:_bodyStack.bottomAnchor constant:26.0],
+        [_divider.topAnchor constraintEqualToAnchor:_bodyStack.bottomAnchor constant:24.0],
         [_divider.leadingAnchor constraintEqualToAnchor:surface.leadingAnchor],
         [_divider.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor],
 
-        [_footerStack.topAnchor constraintEqualToAnchor:_divider.bottomAnchor constant:16.0],
-        [_footerStack.bottomAnchor constraintEqualToAnchor:surface.bottomAnchor constant:-16.0],
+        [_footerStack.topAnchor constraintEqualToAnchor:_divider.bottomAnchor constant:12.0],
+        [_footerStack.bottomAnchor constraintEqualToAnchor:surface.bottomAnchor constant:-14.0],
         [_footerStack.leadingAnchor constraintEqualToAnchor:surface.leadingAnchor constant:16.0],
         [_footerStack.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor constant:-16.0],
         [_buttonRow.widthAnchor constraintEqualToAnchor:_footerStack.widthAnchor],
@@ -572,8 +580,24 @@ relaunch_when_gone(pid_t *shell)
     if (version.length > 0)
         _versionPill.accessibilityLabel = [NSString stringWithFormat:@"Version %@, view changelog", version];
 
-    _titleLabel.stringValue = title != nil ? title : @"";
-    _titleLabel.hidden = (title.length == 0);
+    _closeBtn.hidden = (cancelAction == nil);
+
+    if (title.length > 0) {
+        NSMutableParagraphStyle *para = [[NSMutableParagraphStyle alloc] init];
+        para.alignment = NSTextAlignmentCenter;
+        _titleLabel.attributedStringValue = [[NSAttributedString alloc]
+            initWithString:title
+                attributes:@{
+                    NSFontAttributeName: [NSFont systemFontOfSize:20.0 weight:NSFontWeightSemibold],
+                    NSForegroundColorAttributeName: NSColor.labelColor,
+                    NSKernAttributeName: @(-0.35),
+                    NSParagraphStyleAttributeName: para,
+                }];
+        _titleLabel.hidden = NO;
+    } else {
+        _titleLabel.stringValue = @"";
+        _titleLabel.hidden = YES;
+    }
 
     _detailLabel.stringValue = detail != nil ? detail : @"";
     _detailLabel.hidden = (detail.length == 0);
@@ -594,8 +618,12 @@ relaunch_when_gone(pid_t *shell)
     _primaryBtn.hidden = (primaryTitle.length == 0);
     _primaryBtn.keyEquivalent = primaryTitle.length > 0 ? @"\r" : @"";
 
+    _buttonRow.hidden = (secondaryTitle.length == 0 && primaryTitle.length == 0);
+
     _ghostBtn.title = ghostTitle != nil ? ghostTitle : @"";
     _ghostBtn.hidden = (ghostTitle.length == 0);
+    _ghostBtn.keyEquivalent = (_buttonRow.hidden && ghostTitle.length > 0 && cancelAction != nil)
+        ? @"\r" : @"";
 
     const BOOL hasFooter = secondaryTitle.length > 0 || primaryTitle.length > 0 ||
         ghostTitle.length > 0;
@@ -679,6 +707,12 @@ relaunch_when_gone(pid_t *shell)
     [self clearActions];
     if (action != nil)
         action();
+}
+
+- (void)handleClose:(id)sender
+{
+    (void)sender;
+    [self handleCancel];
 }
 
 - (void)handleCancel
@@ -947,10 +981,10 @@ relaunch_when_gone(pid_t *shell)
            indeterminate:NO
                secondary:nil
          secondaryAction:nil
-                 primary:@"OK"
-           primaryAction:ack
-                   ghost:nil
-             ghostAction:nil
+                 primary:nil
+           primaryAction:nil
+                   ghost:@"Done"
+             ghostAction:ack
             cancelAction:ack];
 }
 
