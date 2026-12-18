@@ -35,9 +35,9 @@ MAP
 ##########################
 ######ww####www###########
 #####wwww##wwwww##########
-#####wwwwwwww#www#########
-#####wwwwwww#ww#ww########
-####wwwwwwwwww#ww#ww######
+#####wwwwwwwww#ww#########
+#####wwwwwwww#wwww########
+####wwwwwwwwwwwww#ww######
 ####wwwwwwwwwwww#wwwww####
 ####wwwwwwwwwwwwwwwwwww###
 ####wwwwwwwwwwwwwwwwwwww##

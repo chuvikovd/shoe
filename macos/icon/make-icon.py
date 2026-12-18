@@ -56,7 +56,7 @@ def svg():
     # shoe x=13..82, sole x=13..82 (y=67..74), and a subtle prompt underscore at x=64..84 below?
     # No: in foot's icon, the foot is vertical so the underscore sits to its right. A shoe is
     # horizontal, so placing the shoe nicely centered (x=15..85, y=31..69) with a crisp
-    # separated sole + 3 diagonal laces (cutout mask) looks super clean and recognizable!
+    # separated sole + 2 diagonal laces (cutout mask) looks super clean and recognizable!
     # Adding a small terminal prompt cursor bar right at the heel/toe? Let's put a crisp
     # terminal prompt chevron `>` or underscore right on the side/toe, or keep the silhouette
     # pure with a clean terminal cursor block next to the toe! Let's check visually via preview.
@@ -84,10 +84,9 @@ def svg():
   </filter>
   <mask id="laces">
    <rect width="100" height="100" fill="#ffffff"/>
-   <!-- Three crisp diagonal lace notches along the instep -->
-   <line x1="47.5" y1="40.5" x2="54.0" y2="35.5" stroke="#000000" stroke-width="3.2" stroke-linecap="round"/>
-   <line x1="53.5" y1="45.2" x2="60.0" y2="40.2" stroke="#000000" stroke-width="3.2" stroke-linecap="round"/>
-   <line x1="59.5" y1="49.8" x2="66.0" y2="44.8" stroke="#000000" stroke-width="3.2" stroke-linecap="round"/>
+   <!-- Two crisp diagonal lace notches cutting into the instep -->
+   <line x1="59.70" y1="34.51" x2="53.33" y2="40.42" stroke="#000000" stroke-width="3.4" stroke-linecap="round"/>
+   <line x1="65.63" y1="40.00" x2="60.26" y2="46.84" stroke="#000000" stroke-width="3.4" stroke-linecap="round"/>
   </mask>
  </defs>
  <g filter="url(#shadow)">
