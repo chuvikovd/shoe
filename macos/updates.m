@@ -402,7 +402,11 @@ relaunch_when_gone(pid_t *shell)
 
     NSImageView *icon = modal_icon_view(80.0);
 
-    _versionPill = [FootModalPillButton pillWithTitle:@"" target:nil action:nil];
+    _versionPill = [FootModalPillButton pillWithTitle:@""
+                                               target:self
+                                               action:@selector(openVersionChangelog:)];
+    _versionPill.toolTip = @"View changelog";
+    _versionPill.accessibilityLabel = @"View changelog";
     _versionPill.hidden = YES;
 
     _titleLabel = [NSTextField labelWithString:@""];
@@ -565,6 +569,8 @@ relaunch_when_gone(pid_t *shell)
 
     _versionPill.title = version != nil ? version : @"";
     _versionPill.hidden = (version.length == 0);
+    if (version.length > 0)
+        _versionPill.accessibilityLabel = [NSString stringWithFormat:@"Version %@, view changelog", version];
 
     _titleLabel.stringValue = title != nil ? title : @"";
     _titleLabel.hidden = (title.length == 0);
@@ -603,6 +609,7 @@ relaunch_when_gone(pid_t *shell)
         [NSApp activate];
         [_panel makeKeyAndOrderFront:nil];
     }
+    [_panel makeFirstResponder:nil];
     [_backdrop startAnimating];
 }
 
@@ -611,6 +618,43 @@ relaunch_when_gone(pid_t *shell)
     [_backdrop stopAnimating];
     _progressBar.hidden = YES;
     [_panel orderOut:nil];
+}
+
+- (void)openVersionChangelog:(id)sender
+{
+    (void)sender;
+    NSString *ver = _versionPill.title;
+    const NSRange arrow = [ver rangeOfString:@"→" options:NSBackwardsSearch];
+    if (arrow.location != NSNotFound)
+        ver = [ver substringFromIndex:NSMaxRange(arrow)];
+    ver = [ver stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([ver hasPrefix:@"v"] || [ver hasPrefix:@"V"])
+        ver = [ver substringFromIndex:1];
+
+    /* Match build-docs.py slugify("v<version>"): lowercase, runs of [^a-z0-9] -> '-' */
+    NSMutableString *slug = [NSMutableString stringWithCapacity:ver.length];
+    BOOL prevDash = NO;
+    for (NSUInteger i = 0; i < ver.length; i++) {
+        unichar c = [ver characterAtIndex:i];
+        if (c >= 'A' && c <= 'Z')
+            c = (unichar)(c - 'A' + 'a');
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+            [slug appendFormat:@"%C", c];
+            prevDash = NO;
+        } else if (!prevDash && slug.length > 0) {
+            [slug appendString:@"-"];
+            prevDash = YES;
+        }
+    }
+    while ([slug hasSuffix:@"-"])
+        [slug deleteCharactersInRange:NSMakeRange(slug.length - 1, 1)];
+
+    NSString *urlStr = slug.length > 0
+        ? [NSString stringWithFormat:@"https://screenisland.com/shoe/docs/changelog/#v%@", slug]
+        : @"https://screenisland.com/shoe/docs/changelog/";
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (url != nil)
+        [NSWorkspace.sharedWorkspace openURL:url];
 }
 
 - (void)handlePrimary:(id)sender
@@ -1082,6 +1126,7 @@ relaunch_when_gone(pid_t *shell)
         return;
     [NSApp activate];
     [_panel makeKeyAndOrderFront:nil];
+    [_panel makeFirstResponder:nil];
     [_backdrop startAnimating];
 }
 

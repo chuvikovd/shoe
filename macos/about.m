@@ -160,6 +160,7 @@
 
     [NSApp activate];
     [_panel makeKeyAndOrderFront:nil];
+    [_panel makeFirstResponder:nil];
     [_backdrop startAnimating];
 }
 

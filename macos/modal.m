@@ -566,6 +566,7 @@ modal_is_dark(NSAppearance *appearance)
     btn.title = title != nil ? title : @"";
     btn.target = target;
     btn.action = action;
+    btn.refusesFirstResponder = (action == nil);
     btn.bordered = NO;
     btn.wantsLayer = YES;
     btn.translatesAutoresizingMaskIntoConstraints = NO;
