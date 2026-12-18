@@ -255,10 +255,13 @@ channel_append(struct channel *ch, const void *data, size_t len)
     if (len == 0)
         return;
 
-    if (ch->out_len + len > ch->out_size) {
+    if (len > SIZE_MAX - ch->out_len)
+        abort();
+    const size_t need = ch->out_len + len;
+    if (need > ch->out_size) {
         size_t size = ch->out_size > 0 ? ch->out_size : CHUNK;
-        while (size < ch->out_len + len)
-            size *= 2;
+        while (size < need)
+            size = size <= SIZE_MAX / 2 ? size * 2 : need;
         ch->out = xrealloc(ch->out, size);
         ch->out_size = size;
     }

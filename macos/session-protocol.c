@@ -43,10 +43,13 @@
 static void
 put(struct session_msg *msg, const void *data, size_t len)
 {
-    if (msg->len + len > msg->size) {
+    if (len > SIZE_MAX - msg->len)
+        abort();
+    const size_t need = msg->len + len;
+    if (need > msg->size) {
         size_t size = msg->size > 0 ? msg->size : 256;
-        while (size < msg->len + len)
-            size *= 2;
+        while (size < need)
+            size = size <= SIZE_MAX / 2 ? size * 2 : need;
         msg->data = xrealloc(msg->data, size);
         msg->size = size;
     }
@@ -523,10 +526,13 @@ session_conn_send(struct session_conn *conn, struct session_msg *msg, int fd)
             .offset = conn->out.len, .fd = copy}));
     }
 
-    if (conn->out.len + msg->len > conn->out.size) {
+    if (msg->len > SIZE_MAX - conn->out.len)
+        abort();
+    const size_t need = conn->out.len + msg->len;
+    if (need > conn->out.size) {
         size_t size = conn->out.size > 0 ? conn->out.size : 4096;
-        while (size < conn->out.len + msg->len)
-            size *= 2;
+        while (size < need)
+            size = size <= SIZE_MAX / 2 ? size * 2 : need;
         conn->out.data = xrealloc(conn->out.data, size);
         conn->out.size = size;
     }
@@ -551,6 +557,8 @@ session_conn_read(struct session_conn *conn, bool *eof)
 
     for (;;) {
         if (conn->in.size - conn->in.len < 4096) {
+            if (conn->in.size > SIZE_MAX / 2)
+                abort();
             conn->in.size = conn->in.size > 0 ? conn->in.size * 2 : 16 * 1024;
             conn->in.data = xrealloc(conn->in.data, conn->in.size);
         }

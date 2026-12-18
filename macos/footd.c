@@ -112,10 +112,13 @@ bytes_append(struct bytes *b, const void *data, size_t len)
     if (len == 0)
         return;
 
-    if (b->len + len > b->size) {
+    if (len > SIZE_MAX - b->len)
+        abort();
+    const size_t need = b->len + len;
+    if (need > b->size) {
         size_t size = b->size > 0 ? b->size : 16 * 1024;
-        while (size < b->len + len)
-            size *= 2;
+        while (size < need)
+            size = size <= SIZE_MAX / 2 ? size * 2 : need;
         b->data = xrealloc(b->data, size);
         b->size = size;
     }

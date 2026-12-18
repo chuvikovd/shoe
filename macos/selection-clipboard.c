@@ -233,8 +233,12 @@ UNITTEST
 static void
 receive_decoder_uri(struct clipboard_receive *ctx, char *data, size_t size)
 {
-    while (ctx->buf.idx + size > ctx->buf.sz) {
-        size_t new_sz = ctx->buf.sz == 0 ? size : 2 * ctx->buf.sz;
+    if (size > SIZE_MAX - ctx->buf.idx)
+        abort();
+    const size_t need = ctx->buf.idx + size;
+    while (need > ctx->buf.sz) {
+        size_t new_sz = ctx->buf.sz == 0 ? size
+            : (ctx->buf.sz <= SIZE_MAX / 2 ? 2 * ctx->buf.sz : need);
         ctx->buf.data = xrealloc(ctx->buf.data, new_sz);
         ctx->buf.sz = new_sz;
     }

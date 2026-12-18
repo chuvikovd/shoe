@@ -175,6 +175,8 @@ read_all(int fd, size_t *len)
 
     while (true) {
         if (*len == size) {
+            if (size > SIZE_MAX / 2)
+                abort();
             size = size > 0 ? size * 2 : 65536;
             data = xrealloc(data, size);
         }
@@ -324,6 +326,8 @@ run(int argc, char *const *argv, bool via_footd)
             }
         } else {
             const size_t len = strlen(argv[i]);
+            if (data_len > SIZE_MAX - 2 || len > SIZE_MAX - 2 - data_len)
+                abort();
             data = xrealloc(data, data_len + len + 2);
             if (data_len > 0)
                 data[data_len++] = ' ';
@@ -342,6 +346,8 @@ run(int argc, char *const *argv, bool via_footd)
     else if (launch) {
         for (char **e = environ; *e != NULL; e++) {
             const size_t len = strlen(*e) + 1;
+            if (len > SIZE_MAX - data_len)
+                abort();
             data = xrealloc(data, data_len + len);
             memcpy(data + data_len, *e, len);
             data_len += len;
