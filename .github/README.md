@@ -31,7 +31,7 @@ With [Homebrew](https://brew.sh) (installs `Shoe.app` plus `shoe` and `shoeclien
 brew install --cask gobijan/tap/shoe
 ```
 
-Or download `Shoe-<version>.zip` from the [latest release](https://github.com/gobijan/shoe/releases/latest) and drag `Shoe.app` to `/Applications`. Universal binary (Apple silicon & Intel), signed and notarized for macOS 14+, with built-in Sparkle auto-updates.
+Or download `Shoe-<version>.dmg` from the [latest release](https://github.com/gobijan/shoe/releases/latest), open it, and drag `Shoe.app` to `Applications`. Universal binary (Apple silicon & Intel), signed and notarized for macOS 14+, with built-in Sparkle auto-updates.
 
 ## Performance
 

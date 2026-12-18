@@ -9,14 +9,14 @@ Long-running builds, tests, and coding agents often run in background tabs or ev
 
 ## How status appears in Shoe
 
-- **Tab badge & titlebar switcher button:** Each tab displays the most urgent state among its splits (urgency order: `blocked` > `error` > `working` > `done`). A quiet **Switch Terminal** (<kbd>⌘P</kbd>) button in the titlebar shows a subtle corner badge dot whenever any unfocused terminal is `blocked`, `error`, or `done`.
+- **Tab badge & titlebar switcher button:** Each tab displays a quiet monochrome micro-glyph for the most urgent state among its splits (urgency order: `blocked` > `error` > `working` > `done`). In the titlebar, the **Switch Terminal** (<kbd>⌘P</kbd>) button expands into a compact accent-tinted counter pill showing how many unfocused terminals are `blocked`, `error`, or `done`.
 - **Dock count:** Shoe's Dock icon counts unfocused terminals that are `blocked`, `done`, or `error`.
 - **Notifications:** When an unfocused terminal becomes `blocked`, `done`, or `error`, Shoe sends a native macOS notification.
 - **Jump to waiting (<kbd>⇧⌘U</kbd>) & Switch Terminal (<kbd>⌘P</kbd>):** **Window › Show Next Waiting Terminal** jumps straight to the next terminal that is waiting for input, finished, or failed. **Window › Switch Terminal** shows every open terminal in a stable window/tab/split order with live status badges and lets you filter by status (`waiting`, `error`, `done`, `working`).
 - **Auto-clear on view:** As soon as a `done` or `error` terminal receives keyboard focus, Shoe marks it as seen and clears it (in `shoed` as well).
 - **Notifications when Shoe is quit:** Because status lives inside `shoed`, a detached session that finishes, fails, or blocks while `Shoe.app` is quit still delivers a macOS notification via `shoe @ --notify`.
 
-![Tab status badges, the titlebar switcher corner dot, and Switch Terminal with live status indicators](../../switcher.webp)
+![Monochrome tab status glyphs, the titlebar switcher counter pill, and Switch Terminal with inline status pills](../../switcher.webp)
 
 ## Reporting status with `shoe @ status`
 

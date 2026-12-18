@@ -34,9 +34,9 @@ Press <kbd>⌘P</kbd> (**Window › Switch Terminal**) to fuzzy-search and jump 
 
 - **Matches everything at once:** Type part of a title, working directory, remote host name, running program, or status (`blocked`, `waiting`, `working`, `done`, `error`). Multi-word and fuzzy queries like `build claude` or `gmml` select the best match immediately.
 - **Stable order & muscle memory:** With an empty search field, terminals stay in a fixed structural order (windows in creation order, tabs left-to-right, splits in visual order, with Quake last) so <kbd>⌘1</kbd>–<kbd>⌘9</kbd> and <kbd>⌘0</kbd> never jump around as you switch or as statuses change.
-- **Instant orientation & quiet visual hierarchy:** Opening <kbd>⌘P</kbd> highlights your current terminal in place (with wrap-around <kbd>↑</kbd>/<kbd>↓</kbd> navigation). Distinct program and AI-agent icons (with corner status badges for `blocked`, `error`, `done`, and `working`) let you scan running tools at a glance, multi-split tabs are grouped with a subtle vertical rail, separate OS windows are divided by a hairline, and minimal icons distinguish a same-tab split refocus from switching to another window.
+- **Instant orientation & quiet visual hierarchy:** Opening <kbd>⌘P</kbd> highlights your current terminal in place inside a native macOS Liquid Glass popover (with wrap-around <kbd>↑</kbd>/<kbd>↓</kbd> navigation and subtle row dividers). Clean program and AI-agent icons pair with monochrome inline status pills (`Waiting`, `Error`, `Done`, or progress) and rounded <kbd>⌘1</kbd>–<kbd>⌘0</kbd> shortcut badges; multi-split tabs are grouped with a subtle vertical rail, separate OS windows are divided by a hairline, and minimal icons distinguish a same-tab split refocus from switching to another window.
 
-![Fuzzy Terminal Switcher (Cmd+P) with waiting and error tabs and the titlebar status dot](../../switcher.webp)
+![Fuzzy Terminal Switcher (Cmd+P) with waiting and error tabs and the titlebar counter pill](../../switcher.webp)
 
 ## Command Palette
 

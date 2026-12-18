@@ -17,9 +17,9 @@ The Homebrew cask installs `Shoe.app` into `/Applications` and links the `shoe` 
 
 ## Direct download
 
-1. Download the latest `Shoe-<version>.zip` from [GitHub Releases](https://github.com/gobijan/shoe/releases/latest).
-2. Unzip and drag `Shoe.app` to `/Applications`.
-3. Launch `Shoe.app`.
+1. Download the latest `Shoe-<version>.dmg` from [GitHub Releases](https://github.com/gobijan/shoe/releases/latest) (a `.zip` archive is also attached for Sparkle updates and automation).
+2. Open the disk image and drag `Shoe.app` to `Applications`.
+3. Launch `Shoe.app`. On a fresh install, the welcome assistant walks you through appearance, curated themes, coding agent setup, and optional config migration (reopen anytime via **Shoe › Welcome to Shoe…**).
 
 If you installed manually and want `shoe` in your `$PATH`, symlink the binary inside the app bundle:
 

@@ -1,7 +1,8 @@
 # Releasing Shoe
 
 A release is a GitHub release with the notarized, universal `Shoe.app`
-(zipped) and the Sparkle appcast, plus the Homebrew cask in
+(both as a styled `.dmg` installer for manual downloads and a `.zip` for
+Sparkle updates) and the Sparkle appcast, plus the Homebrew cask in
 [gobijan/homebrew-tap](https://github.com/gobijan/homebrew-tap). It's
 made on a Mac, with `make publish`; the signing keys stay in its
 keychain.

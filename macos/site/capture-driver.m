@@ -417,8 +417,19 @@ capture_window(NSWindow *win, NSString *outPath, BOOL padded)
             pad + (pf.origin.y - wf.origin.y),
             pf.size.width,
             pf.size.height);
-        const CGFloat panelRadius = panel.contentView.layer.cornerRadius > 0
-            ? panel.contentView.layer.cornerRadius : 18.0;
+        NSView *content = panel.contentView;
+        CGFloat panelRadius = content.layer.cornerRadius > 0 ? content.layer.cornerRadius : 22.0;
+#if defined(__MAC_26_0)
+        if (@available(macOS 26.0, *)) {
+            if ([content isKindOfClass:[NSGlassEffectView class]]) {
+                NSGlassEffectView *gv = (NSGlassEffectView *)content;
+                if (gv.cornerRadius > 0)
+                    panelRadius = gv.cornerRadius;
+                if (gv.contentView != nil)
+                    content = gv.contentView;
+            }
+        }
+#endif
         CGPathRef panelClip = rounded_rect_path(panelRect, panelRadius);
 
         /* Snapshot underlying canvas so we can blur it for authentic macOS frosted glass */
@@ -459,7 +470,7 @@ capture_window(NSWindow *win, NSString *outPath, BOOL padded)
         CGContextSetRGBFillColor(ctx, 0.16, 0.16, 0.18, 0.78);
         CGContextFillRect(ctx, panelRect);
 
-        NSView *content = panel.contentView;
+        [panel.contentView layoutSubtreeIfNeeded];
         [content layoutSubtreeIfNeeded];
         [content displayIfNeeded];
 

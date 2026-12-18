@@ -9,7 +9,7 @@
 
 is_macos = host_machine.system() == 'darwin'
 langs = is_macos ? ['c', 'objc'] : ['c']
-shoe_version = '1.0.9'
+shoe_version = '1.1.0'
 
 if is_macos
   add_languages('objc', native: false)
@@ -436,6 +436,9 @@ shoe = executable(
   'agents.m', 'agents-install.c', 'agents-install.h', agents_files,
   'hints.c', 'hints.h',
   'connections.m',
+  'modal.m', 'modal.h',
+  'about.m',
+  'onboarding.m',
   'picker.m', 'picker.h',
   'palette.m',
   'switcher.m',
